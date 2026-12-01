@@ -503,7 +503,30 @@ test('Renderer 主菜单首局减压、复活透明信息与结算页成长差�
     dummyActions,
   );
   assert.ok(drawnTexts.includes('已解锁新模式：无尽狂潮！'));
-  assert.ok(drawnTexts.includes('距离下次升级仅差 20 金币（看广告翻倍即可升级）'));
+  assert.ok(drawnTexts.includes('普通领取后还差 20 金币，视频奖励可凑齐升级所需'));
+  assert.ok(drawnTexts.includes('领取 40 金币并挑战下一关'));
+  assert.ok(drawnTexts.includes('看视频领 120 金币'));
+  assert.ok(drawnTexts.includes('额外 +80 金币'));
+  assert.equal(drawnTexts.includes('去升级'), false);
+
+  drawnTexts.length = 0;
+  renderer.render(
+    makeSnap(1, {
+      state: 'RESULT',
+      runCoins: 20,
+      upgradeGap: { minCost: 60, gap: 40, canUpgradeNow: false, allMaxed: false },
+    }),
+    dummyActions,
+  );
+  assert.ok(drawnTexts.includes('领取 20 金币并再次挑战'));
+  assert.ok(drawnTexts.includes('看视频领 40 金币'));
+  assert.ok(drawnTexts.includes('额外 +20 金币'));
+  assert.ok(drawnTexts.includes('普通领取后，距离下次升级还差 40 金币'));
+
+  drawnTexts.length = 0;
+  renderer.render(makeSnap(1, { state: 'RESULT', runCoins: 20, resultClaimed: true }), dummyActions);
+  assert.ok(drawnTexts.includes('本局奖励已入账'));
+  assert.ok(!drawnTexts.some((text) => text.startsWith('看视频领')));
 
   drawnTexts.length = 0;
   renderer.render(
@@ -518,7 +541,84 @@ test('Renderer 主菜单首局减压、复活透明信息与结算页成长差�
     dummyActions,
   );
   assert.ok(drawnTexts.includes('新纪录！最高波次突破至第 4 波！'));
-  assert.ok(drawnTexts.includes('金币已充足，可回主界面升级战力！'));
+  assert.ok(drawnTexts.includes('金币已充足，可升级战力'));
+  assert.ok(drawnTexts.includes('领取 100 金币并再战无尽'));
+  assert.ok(drawnTexts.includes('去升级'));
+
+  drawnTexts.length = 0;
+  renderer.render(makeSnap(2, { state: 'RESULT_UPGRADES' }), dummyActions);
+  assert.ok(drawnTexts.includes('基础攻击'));
+  assert.ok(drawnTexts.includes('返回结算'));
+
+  for (const [mode, endlessWave, message] of [
+    ['endless', 1, '下一波尸潮即将到来，任选一项空投支援'],
+    ['endless', 2, '熔岩尸王即将登场，任选一项空投支援'],
+    ['campaign', 1, '熔岩尸王即将登场，任选一项空投支援'],
+  ]) {
+    drawnTexts.length = 0;
+    renderer.render(makeSnap(2, { state: 'AIRDROP_MODAL', mode, endlessWave }), dummyActions);
+    assert.ok(drawnTexts.includes(message));
+    assert.ok(drawnTexts.includes('看广告领高爆火箭筒'));
+  }
+
+  drawnTexts.length = 0;
+  renderer.render(
+    makeSnap(2, {
+      state: 'PLAYING',
+      themeBanner: { active: true, timer: 1, duration: 2, label: '主题测试' },
+      guideBanner: { active: true, timer: 2, duration: 3, text: '引导测试' },
+      weaponBanner: { active: true, timer: 1, duration: 1.2, weaponName: '换枪测试' },
+      toast: { text: '通知测试', color: '#fff', timer: 1 },
+      doubleFireTimer: 7,
+      stuckAssistActive: true,
+      overflowAttackBonus: 0.12,
+    }),
+    dummyActions,
+  );
+  assert.ok(drawnTexts.includes('引导测试'));
+  assert.ok(drawnTexts.includes('火力 ×2 · 7 秒'));
+  assert.ok(drawnTexts.includes('传说助战'));
+  assert.ok(drawnTexts.includes('满编 · 攻击 +12%'));
+  assert.ok(!drawnTexts.some((text) => /主题测试|换枪测试|通知测试/.test(text)));
+});
+
+test('尸王警报占用战斗提示位时暂停累计新手引导显示时长', () => {
+  const { engine, saveManager } = createEngineHarness();
+  engine.startGame('campaign', false);
+  engine.spawnSingleBarrel(360, -75, 0);
+  engine.triggerBossAlert();
+
+  engine.update(0.5);
+  assert.equal(engine.pendingGuideVisibleSec, 0);
+  assert.equal(engine.guideBanner.timer, 3);
+  assert.equal(saveManager.hasSeenGuide('barrel'), false);
+
+  engine.resetBossState();
+  engine.update(0.05);
+  assert.equal(engine.pendingGuideVisibleSec, 0.05);
+});
+
+test('结算升级入口自动领取基础金币，升级后返回可继续下一关且金币不重复发放', async () => {
+  const { engine, saveManager } = createEngineHarness();
+  engine.startGame('campaign', false);
+  engine.triggerGameOver(true);
+  const reward = engine.runCoins;
+  const beforeClaim = saveManager.getData().coins;
+  const attackCost = saveManager.getUpgradeCost('attack');
+  assert.ok(beforeClaim + reward >= attackCost);
+
+  engine.renderActions.onOpenResultUpgrades();
+  assert.equal(engine.state, 'RESULT_UPGRADES');
+  assert.equal(saveManager.getData().coins, beforeClaim + reward);
+  engine.renderActions.onUpgradeAttack();
+  assert.equal(saveManager.getData().attackLevel, 2);
+
+  engine.renderActions.onCloseResultUpgrades();
+  assert.equal(engine.state, 'RESULT');
+  await engine.renderActions.onRestartBattle();
+  assert.equal(engine.state, 'PLAYING');
+  assert.equal(engine.currentLevel.id, 2);
+  assert.equal(saveManager.getData().coins, beforeClaim + reward - attackCost);
 });
 
 test('36人满编溢出转化：木桶/蓝门溢出转攻击+4%(封顶+80%)与金币+20，触发主题关横幅与永久+15%金币', () => {

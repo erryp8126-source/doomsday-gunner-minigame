@@ -23,6 +23,7 @@ import {
   ROAD_W,
   applySquadOverflowBonus,
   clamp,
+  isBossWave,
   type AirdropCrate,
   type Barrel,
   type BarrelRewardType,
@@ -696,6 +697,14 @@ export class GameEngine {
       },
       onReviveGiveUp: () => this.triggerGameOver(false),
       onResultClaimNormal: () => this.claimResultCoins(1),
+      onOpenResultUpgrades: () => {
+        if (this.state !== 'RESULT' || this.navTransitionBusy || this.pausedByAd) return;
+        if (!this.resultClaimed) this.claimResultCoins(1);
+        this.setState('RESULT_UPGRADES');
+      },
+      onCloseResultUpgrades: () => {
+        if (this.state === 'RESULT_UPGRADES') this.setState('RESULT');
+      },
       onResultClaimAd: async () => {
         if (this.state !== 'RESULT' || this.resultClaimed) return;
         const epoch = this.sessionEpoch;
@@ -1322,7 +1331,7 @@ export class GameEngine {
         this.weaponBanner.active = false;
       }
     }
-    if (this.guideBanner.active) {
+    if (this.guideBanner.active && !this.bossState.alertPending) {
       if (this.pendingGuideStage && this.state === 'PLAYING') {
         this.pendingGuideVisibleSec += dt;
         if (this.pendingGuideVisibleSec >= GUIDE_PERSIST_VISIBLE_SEC) {
@@ -1420,11 +1429,9 @@ export class GameEngine {
       }
     }
 
-    const isBossWave = this.mode === 'campaign' || this.endlessWave % 2 === 0;
-
     // 尸王登场 1.5 秒红色警戒演出与正式入场（无尽模式每逢偶数波登场强化尸王，奇数波满 40 秒直接推进波次）
     if (!this.bossSpawned && !this.bossState.alertPending && this.elapsed >= lv.duration) {
-      if (isBossWave) {
+      if (isBossWave(this.mode, this.endlessWave)) {
         this.triggerBossAlert();
       } else {
         this.advanceEndlessToNextWave();
@@ -1637,7 +1644,7 @@ export class GameEngine {
     this.airdrop.active = false;
     this.airdrop.claimed = false;
     this.airdrop.timer = 0;
-    if (this.endlessWave % 2 === 0) {
+    if (isBossWave(this.mode, this.endlessWave)) {
       this.showToast(`进入无尽第${this.endlessWave}波！强化尸王即将现身`, '#fde047', 2.6);
     } else {
       this.showToast(`进入无尽第${this.endlessWave}波 · 增援一名队友`, '#c084fc', 2.4);

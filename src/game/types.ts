@@ -15,6 +15,10 @@ export const SAFE_BUTTON_MAX_BOTTOM = 1095;
 
 export type GameMode = 'campaign' | 'endless';
 
+export function isBossWave(mode: GameMode, endlessWave: number): boolean {
+  return mode === 'campaign' || endlessWave % 2 === 0;
+}
+
 export type GameState =
   | 'MENU'
   | 'PRE_BATTLE'
@@ -23,6 +27,7 @@ export type GameState =
   | 'AIRDROP_MODAL'
   | 'REVIVE_MODAL'
   | 'RESULT'
+  | 'RESULT_UPGRADES'
   | 'ARMORY'
   | 'AGE_MODAL';
 

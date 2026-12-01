@@ -21,6 +21,7 @@ import {
   PLAYER_Y,
   ROAD_LEFT,
   ROAD_RIGHT,
+  isBossWave,
   type AirdropCrate,
   type Barrel,
   type BossCombatState,
@@ -142,6 +143,8 @@ export interface RenderActions {
   onReviveGiveUp: () => void;
   onResultClaimNormal: () => void;
   onResultClaimAd: () => void;
+  onOpenResultUpgrades: () => void;
+  onCloseResultUpgrades: () => void;
   onRestartBattle: () => void;
   onBackToMenu: () => void;
   onTogglePause: () => void;
@@ -214,7 +217,6 @@ export class Renderer {
   private readonly squadPosBuf = createTrooperBuffer();
   private readonly floatFontCache = new Map<number, string>();
   private readonly armoryClickFns = new Map<string, () => void>();
-  private lastHudBottomY = 122;
 
   private readonly damageVignetteGrad: CanvasGradient;
   private readonly menuOverlayGrad: CanvasGradient;
@@ -315,7 +317,6 @@ export class Renderer {
     const tx = snap.state === 'PLAYING' ? snap.shakeX : 0;
     const ty = snap.state === 'PLAYING' ? snap.shakeY : 0;
     this.hitBoxes.clear();
-    this.lastHudBottomY = Math.max(22, snap.safeTop) + 104;
 
     ctx.save();
     ctx.setTransform(s, 0, 0, s, ox + s * tx, oy + s * ty);
@@ -349,12 +350,14 @@ export class Renderer {
       this.renderPauseModal(snap, actions);
     } else if (snap.state === 'AIRDROP_MODAL') {
       this.renderHUD(snap, actions);
-      this.renderAirdropModal(actions);
+      this.renderAirdropModal(snap, actions);
     } else if (snap.state === 'REVIVE_MODAL') {
       this.renderHUD(snap, actions);
       this.renderReviveModal(snap, actions);
     } else if (snap.state === 'RESULT') {
       this.renderResultModal(snap, actions);
+    } else if (snap.state === 'RESULT_UPGRADES') {
+      this.renderResultUpgrades(snap, actions);
     }
 
     ctx.restore();
@@ -376,9 +379,8 @@ export class Renderer {
       ctx.globalAlpha = 1;
     }
 
-    if (snap.toast) {
-      const inCombatHud = snap.state === 'PLAYING' || snap.state === 'PAUSED';
-      this.renderToast(snap.toast, snap.safeTop, inCombatHud);
+    if (snap.toast && snap.state !== 'PLAYING') {
+      this.renderToast(snap.toast, Math.max(96, snap.safeTop + 98));
     }
   }
 
@@ -1176,9 +1178,9 @@ export class Renderer {
         ? snap.mode === 'endless'
           ? `第${snap.endlessWave}波 · 尸王战`
           : '熔岩尸王战'
-        : snap.mode === 'endless' && snap.endlessWave % 2 === 1
-          ? `下一波 ${remainSec} 秒`
-          : `距尸王 ${remainSec} 秒`;
+        : isBossWave(snap.mode, snap.endlessWave)
+          ? `距尸王 ${remainSec} 秒`
+          : `下一波 ${remainSec} 秒`;
     ctx.fillText(progText, bx + bw / 2, top + 64);
     ctx.restore();
 
@@ -1258,99 +1260,57 @@ export class Renderer {
       ctx.restore();
     }
 
-    // 登场 1.5 秒红色闪烁警戒横幅
+    let subY = snap.bossRef?.active && !snap.bossRef.dying ? top + 148 : top + 104;
+    let badgeX = 42;
+    if (snap.doubleFireTimer > 0) {
+      this.drawHudBadge(badgeX, subY, 136, `火力 ×2 · ${Math.ceil(snap.doubleFireTimer)} 秒`, '#fde68a');
+      badgeX += 146;
+    }
+    if (snap.stuckAssistActive) {
+      this.drawHudBadge(badgeX, subY, 112, '传说助战', '#fdba74');
+      badgeX += 122;
+    }
+    if (snap.overflowAttackBonus > 0) {
+      const attackBonus = Math.round(snap.overflowAttackBonus * 100);
+      this.drawHudBadge(badgeX, subY, 160, `满编 · 攻击 +${attackBonus}%`, '#86efac');
+      badgeX += 170;
+    }
+    if (badgeX > 42) subY += 38;
+
+    // 短时提示共用一个位置，尸王警报和新手引导优先。
     if (snap.bossState.alertPending && snap.bossState.alertTimer > 0) {
       const pulse = Math.abs(Math.sin(snap.clock * 16));
-      const bannerY = Math.max(330, top + 210);
-      const bannerH = 114;
       ctx.save();
-      ctx.fillStyle = `rgba(185, 28, 28, ${(0.58 + 0.3 * pulse).toFixed(2)})`;
-      ctx.fillRect(0, bannerY, LOGICAL_WIDTH, bannerH);
-      ctx.fillStyle = '#fef08a';
-      ctx.fillRect(0, bannerY, LOGICAL_WIDTH, 6);
-      ctx.fillRect(0, bannerY + bannerH - 6, LOGICAL_WIDTH, 6);
-
+      drawRoundedRect(ctx, 42, subY, LOGICAL_WIDTH - 84, 54, 16);
+      ctx.fillStyle = `rgba(185, 28, 28, ${(0.82 + 0.14 * pulse).toFixed(2)})`;
+      ctx.fill();
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `900 40px ${FONT_FAMILY}`;
-      ctx.fillStyle = '#1f1004';
-      ctx.fillText('警告：熔岩尸王逼近！', LOGICAL_WIDTH / 2 + 2, bannerY + bannerH * 0.5 + 2);
-      ctx.fillStyle = pulse > 0.45 ? '#ffffff' : '#fef08a';
-      ctx.fillText('警告：熔岩尸王逼近！', LOGICAL_WIDTH / 2, bannerY + bannerH * 0.5);
+      ctx.font = `900 28px ${FONT_FAMILY}`;
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText('警告：熔岩尸王逼近！', LOGICAL_WIDTH / 2, subY + 27);
       ctx.restore();
-    }
-
-    // 主题关横幅、分段引导横幅、切枪高光横幅、火力翻倍 / 助战 / 满编强化提示条 & 实时连击 / 右侧空投按钮
-    let subY =
-      snap.bossRef && snap.bossRef.active && !snap.bossRef.dying ? top + 148 : top + 104;
-    if (snap.themeBanner.active) {
-      this.renderThemeBanner(snap, subY);
-      subY += 74;
-    }
-    if (snap.guideBanner.active) {
+      subY += 64;
+    } else if (snap.guideBanner.active) {
       this.renderGuideBanner(snap, subY);
       subY += 62;
-    }
-    if (snap.weaponBanner.active) {
+    } else if (snap.state === 'PLAYING' && snap.toast) {
+      this.renderToast(snap.toast, subY);
+      subY += 54;
+    } else if (snap.themeBanner.active) {
+      this.renderThemeBanner(snap, subY);
+      subY += 74;
+    } else if (snap.weaponBanner.active) {
       this.renderWeaponBanner(snap, subY);
       subY += 72;
     }
-    if (snap.doubleFireTimer > 0) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(245, 158, 11, 0.92)';
-      drawRoundedRect(ctx, 180, subY, 360, 34, 17);
-      ctx.fill();
-      ctx.fillStyle = '#0f172a';
-      ctx.font = '900 18px "PingFang SC", "Microsoft YaHei", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`全队火力翻倍剩余 ${Math.ceil(snap.doubleFireTimer)} 秒`, LOGICAL_WIDTH / 2, subY + 17);
-      ctx.restore();
-      subY += 44;
-    }
-    if (snap.stuckAssistActive) {
-      ctx.save();
-      drawRoundedRect(ctx, 186, subY, 348, 32, 16);
-      ctx.fillStyle = 'rgba(180, 83, 9, 0.92)';
-      ctx.fill();
-      ctx.strokeStyle = '#fde047';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fillStyle = '#fef08a';
-      ctx.font = `900 17px ${FONT_FAMILY}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('传说助战火力生效中', LOGICAL_WIDTH / 2, subY + 16);
-      ctx.restore();
-      subY += 38;
-    }
-    if (snap.overflowAttackBonus > 0) {
-      ctx.save();
-      drawRoundedRect(ctx, 190, subY, 340, 32, 16);
-      ctx.fillStyle = 'rgba(22, 101, 52, 0.9)';
-      ctx.fill();
-      ctx.strokeStyle = '#4ade80';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fillStyle = '#dcfce7';
-      ctx.font = `900 17px ${FONT_FAMILY}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(
-        `满编强化 攻击+${Math.round(snap.overflowAttackBonus * 100)}%`,
-        LOGICAL_WIDTH / 2,
-        subY + 16,
-      );
-      ctx.restore();
-      subY += 38;
-    }
-
-    this.lastHudBottomY = subY;
 
     // 实时连击 ×N 徽章（避让顶部血条、各类引导横幅与 Toast）
     if (snap.combo >= 2) {
-      const toastReserve = snap.toast ? 54 : 0;
-      const comboY = Math.max(top + 224, subY + toastReserve + 44);
+      const comboY = Math.max(top + 224, subY + 44);
       ctx.save();
       ctx.translate(LOGICAL_WIDTH - 108, comboY);
       ctx.scale(snap.comboPulse, snap.comboPulse);
@@ -1397,6 +1357,23 @@ export class Renderer {
     }
   }
 
+  private drawHudBadge(x: number, y: number, width: number, label: string, color: string): void {
+    const ctx = this.ctx;
+    ctx.save();
+    drawRoundedRect(ctx, x, y, width, 30, 15);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 17px ${FONT_FAMILY}`;
+    ctx.fillText(label, x + width / 2, y + 15, width - 16);
+    ctx.restore();
+  }
+
   private renderThemeBanner(snap: RenderSnapshot, baseY: number): void {
     const tb = snap.themeBanner;
     if (!tb.active || tb.duration <= 0) return;
@@ -1410,7 +1387,7 @@ export class Renderer {
     const bannerW = 636;
     const bannerH = 66;
     const drawX = (LOGICAL_WIDTH - bannerW) * 0.5;
-    const drawY = baseY - (1 - easedIn) * 20;
+    const drawY = baseY + (1 - easedIn) * 8;
 
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -1448,7 +1425,7 @@ export class Renderer {
     const bannerW = 636;
     const bannerH = 52;
     const drawX = (LOGICAL_WIDTH - bannerW) * 0.5;
-    const drawY = baseY - (1 - easedIn) * 24;
+    const drawY = baseY + (1 - easedIn) * 8;
 
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -1650,6 +1627,59 @@ export class Renderer {
         this.drawRedDot(cx + cardW - 10, cy + 10, clock);
       }
     }
+  }
+
+  private renderUpgradeCards(
+    snap: RenderSnapshot,
+    actions: RenderActions,
+    upgY: number,
+    disableInteraction: boolean,
+    cardW = 198,
+  ): void {
+    const gap = 16;
+    const startX = (LOGICAL_WIDTH - (cardW * 3 + gap * 2)) / 2;
+    this.drawMenuUpgradeCard(
+      startX,
+      upgY,
+      cardW,
+      'upg_atk',
+      '基础攻击',
+      `${snap.save.attackLevel}级`,
+      snap.upgradeCosts.attack,
+      snap.canAfford.attack,
+      snap.save.attackLevel >= 20,
+      actions.onUpgradeAttack,
+      disableInteraction,
+      snap.clock,
+    );
+    this.drawMenuUpgradeCard(
+      startX + cardW + gap,
+      upgY,
+      cardW,
+      'upg_spd',
+      '初始射速',
+      `${snap.save.fireRateLevel}级`,
+      snap.upgradeCosts.firerate,
+      snap.canAfford.firerate,
+      snap.save.fireRateLevel >= 20,
+      actions.onUpgradeFireRate,
+      disableInteraction,
+      snap.clock,
+    );
+    this.drawMenuUpgradeCard(
+      startX + (cardW + gap) * 2,
+      upgY,
+      cardW,
+      'upg_sqd',
+      '初始人数',
+      `${snap.save.squadLevel}人`,
+      snap.upgradeCosts.squad,
+      snap.canAfford.squad,
+      snap.save.squadLevel >= 6,
+      actions.onUpgradeSquad,
+      disableInteraction,
+      snap.clock,
+    );
   }
 
   private renderMenuOverlay(
@@ -1934,53 +1964,7 @@ export class Renderer {
       : '终极荣誉徽章已解锁：末日传奇（主线 15 关全通）';
     ctx.fillText(milestoneText, LOGICAL_WIDTH / 2, 514 + offsetY);
 
-    // 局外永久养成区（3 项紧凑卡片，零临时对象数组分配）
-    const cardW = 198;
-    const gap = 16;
-    const startX = (LOGICAL_WIDTH - (cardW * 3 + gap * 2)) / 2;
-    const upgY = 540 + offsetY;
-    this.drawMenuUpgradeCard(
-      startX,
-      upgY,
-      cardW,
-      'upg_atk',
-      '基础攻击',
-      `${snap.save.attackLevel}级`,
-      snap.upgradeCosts.attack,
-      snap.canAfford.attack,
-      snap.save.attackLevel >= 20,
-      actions.onUpgradeAttack,
-      disableInteraction,
-      snap.clock,
-    );
-    this.drawMenuUpgradeCard(
-      startX + cardW + gap,
-      upgY,
-      cardW,
-      'upg_spd',
-      '初始射速',
-      `${snap.save.fireRateLevel}级`,
-      snap.upgradeCosts.firerate,
-      snap.canAfford.firerate,
-      snap.save.fireRateLevel >= 20,
-      actions.onUpgradeFireRate,
-      disableInteraction,
-      snap.clock,
-    );
-    this.drawMenuUpgradeCard(
-      startX + (cardW + gap) * 2,
-      upgY,
-      cardW,
-      'upg_sqd',
-      '初始人数',
-      `${snap.save.squadLevel}人`,
-      snap.upgradeCosts.squad,
-      snap.canAfford.squad,
-      snap.save.squadLevel >= 6,
-      actions.onUpgradeSquad,
-      disableInteraction,
-      snap.clock,
-    );
+    this.renderUpgradeCards(snap, actions, 540 + offsetY, disableInteraction);
 
     // 主菜单核心开局按钮区（「开始突围」设为最醒目大主按钮；首局先不推销满配广告）
     if (!disableInteraction) {
@@ -2267,7 +2251,7 @@ export class Renderer {
     ctx.restore();
   }
 
-  private renderAirdropModal(actions: RenderActions): void {
+  private renderAirdropModal(snap: RenderSnapshot, actions: RenderActions): void {
     const ctx = this.ctx;
     ctx.save();
     ctx.fillStyle = 'rgba(2, 6, 23, 0.8)';
@@ -2278,7 +2262,10 @@ export class Renderer {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#e2e8f0';
     ctx.font = '700 22px "PingFang SC", "Microsoft YaHei", sans-serif';
-    ctx.fillText('熔岩尸王即将登场，任选一项空投支援', LOGICAL_WIDTH / 2, 412);
+    const message = isBossWave(snap.mode, snap.endlessWave)
+      ? '熔岩尸王即将登场，任选一项空投支援'
+      : '下一波尸潮即将到来，任选一项空投支援';
+    ctx.fillText(message, LOGICAL_WIDTH / 2, 412);
 
     drawButton(
       ctx,
@@ -2506,6 +2493,8 @@ export class Renderer {
       (snap.mode === 'endless' && (snap.endlessWave >= 3 || snap.isNewEndlessRecord))
         ? 3
         : 2;
+    const videoCoins = snap.runCoins * mult;
+    const bonusCoins = videoCoins - snap.runCoins;
 
     const gapInfo = snap.upgradeGap;
     let growthText = '';
@@ -2514,16 +2503,14 @@ export class Renderer {
       growthText = '全部局外战力已满级，冲刺更高无尽波次！';
       growthReady = true;
     } else if (gapInfo.canUpgradeNow) {
-      growthText = '金币已充足，可回主界面升级战力！';
+      growthText = '金币已充足，可升级战力';
       growthReady = true;
+    } else if (!snap.resultClaimed && snap.save.coins + videoCoins >= gapInfo.minCost) {
+      growthText = `普通领取后还差 ${gapInfo.gap} 金币，视频奖励可凑齐升级所需`;
     } else if (!snap.resultClaimed) {
-      const withAdTotal = snap.save.coins + snap.runCoins * mult;
-      growthText =
-        withAdTotal >= gapInfo.minCost
-          ? `距离下次升级仅差 ${gapInfo.gap} 金币（看广告翻倍即可升级）`
-          : `距离下次升级仅差 ${gapInfo.gap} 金币（看广告翻倍加速升级）`;
+      growthText = `普通领取后，距离下次升级还差 ${gapInfo.gap} 金币`;
     } else {
-      growthText = `距离下次升级仅差 ${gapInfo.gap} 金币，再来一局即可凑齐`;
+      growthText = `距离下次升级还差 ${gapInfo.gap} 金币`;
     }
 
     ctx.fillStyle = growthReady ? 'rgba(22, 101, 52, 0.55)' : 'rgba(15, 23, 42, 0.78)';
@@ -2536,77 +2523,100 @@ export class Renderer {
     ctx.font = '800 19px "PingFang SC", "Microsoft YaHei", sans-serif';
     ctx.fillText(growthText, LOGICAL_WIDTH / 2, 476);
 
-    if (!snap.resultClaimed) {
-      drawButton(
-        ctx,
-        this.hitBoxes,
-        'res_claim_ad',
-        104,
-        520,
-        LOGICAL_WIDTH - 208,
-        88,
-        `看广告 ${mult}倍领取`,
-        actions.onResultClaimAd,
-        {
-          fillTop: '#f59e0b',
-          fillBottom: '#d97706',
-          borderColor: '#fef08a',
-          fontSize: 28,
-          subText: `可领 ${snap.runCoins * mult} 金币`,
-          radius: 16,
-        },
-      );
-
-      drawButton(
-        ctx,
-        this.hitBoxes,
-        'res_claim_normal',
-        136,
-        626,
-        LOGICAL_WIDTH - 272,
-        60,
-        `普通领取 ${snap.runCoins} 金币`,
-        actions.onResultClaimNormal,
-        {
-          fillTop: '#334155',
-          fillBottom: '#1e293b',
-          borderColor: 'rgba(148, 163, 184, 0.4)',
-          textColor: '#e2e8f0',
-          fontSize: 22,
-          radius: 12,
-        },
-      );
-    } else {
-      ctx.fillStyle = '#4ade80';
-      ctx.font = '900 28px "PingFang SC", "Microsoft YaHei", sans-serif';
-      ctx.fillText('本局奖励已入账', LOGICAL_WIDTH / 2, 604);
-    }
-
+    const nextAction = snap.mode === 'endless' ? '再战无尽' : snap.isVictory ? '挑战下一关' : '再次挑战';
     drawButton(
       ctx,
       this.hitBoxes,
       'res_retry',
       104,
-      708,
-      244,
-      68,
-      snap.mode === 'endless' ? '再战无尽' : snap.isVictory ? '挑战下一关' : '再次挑战',
+      520,
+      LOGICAL_WIDTH - 208,
+      88,
+      snap.resultClaimed ? nextAction : `领取 ${snap.runCoins} 金币并${nextAction}`,
       actions.onRestartBattle,
       {
         fillTop: '#0ea5e9',
         fillBottom: '#0284c7',
-        fontSize: 23,
+        fontSize: 28,
         radius: 16,
       },
     );
+
+    if (!snap.resultClaimed) {
+      drawButton(
+        ctx,
+        this.hitBoxes,
+        'res_claim_normal',
+        104,
+        626,
+        244,
+        64,
+        '普通领取',
+        actions.onResultClaimNormal,
+        {
+          fillTop: '#334155',
+          fillBottom: '#1e293b',
+          fontSize: 22,
+          subText: `${snap.runCoins} 金币`,
+          subTextColor: '#cbd5e1',
+          radius: 12,
+        },
+      );
+      drawButton(
+        ctx,
+        this.hitBoxes,
+        'res_claim_ad',
+        372,
+        626,
+        244,
+        64,
+        `看视频领 ${videoCoins} 金币`,
+        actions.onResultClaimAd,
+        {
+          fillTop: '#3b2b12',
+          fillBottom: '#241b10',
+          borderColor: '#a16207',
+          textColor: '#fde68a',
+          fontSize: 22,
+          subText: `额外 +${bonusCoins} 金币`,
+          radius: 12,
+        },
+      );
+    } else {
+      ctx.fillStyle = '#4ade80';
+      ctx.font = `900 24px ${FONT_FAMILY}`;
+      ctx.fillText('本局奖励已入账', LOGICAL_WIDTH / 2, 658);
+    }
+
+    const canUpgrade = !gapInfo.allMaxed && gapInfo.canUpgradeNow;
+    if (canUpgrade) {
+      drawButton(
+        ctx,
+        this.hitBoxes,
+        'res_upgrade',
+        104,
+        708,
+        244,
+        68,
+        '去升级',
+        actions.onOpenResultUpgrades,
+        {
+          fillTop: '#166534',
+          fillBottom: '#14532d',
+          borderColor: '#4ade80',
+          fontSize: 23,
+          radius: 16,
+        },
+      );
+    }
 
     drawButton(
       ctx,
       this.hitBoxes,
       'res_menu',
-      372,
+      canUpgrade ? 372 : 104,
       708,
-      244,
+      canUpgrade ? 244 : LOGICAL_WIDTH - 208,
       68,
       '返回主菜单',
       actions.onBackToMenu,
@@ -2687,6 +2697,38 @@ export class Renderer {
         },
       );
     }
+    ctx.restore();
+  }
+
+  private renderResultUpgrades(snap: RenderSnapshot, actions: RenderActions): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.86)';
+    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    drawPanelCard(ctx, 56, 360, LOGICAL_WIDTH - 112, 460, '战力升级', '#4ade80');
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fde68a';
+    ctx.font = `800 24px ${FONT_FAMILY}`;
+    ctx.fillText(`可用金币 ${snap.save.coins}`, LOGICAL_WIDTH / 2, 488);
+    this.renderUpgradeCards(snap, actions, 520, false, 170);
+    drawButton(
+      ctx,
+      this.hitBoxes,
+      'res_upgrade_close',
+      104,
+      706,
+      LOGICAL_WIDTH - 208,
+      68,
+      '返回结算',
+      actions.onCloseResultUpgrades,
+      {
+        fillTop: '#0ea5e9',
+        fillBottom: '#0284c7',
+        fontSize: 23,
+        radius: 16,
+      },
+    );
     ctx.restore();
   }
 
@@ -2793,10 +2835,8 @@ export class Renderer {
     ctx.restore();
   }
 
-  private renderToast(toast: ToastMessage, safeTop: number, inCombatHud = false): void {
+  private renderToast(toast: ToastMessage, y: number): void {
     const ctx = this.ctx;
-    const topBase = Math.max(22, safeTop) + 106;
-    const y = inCombatHud ? Math.max(topBase, this.lastHudBottomY + 8) : Math.max(96, safeTop + 98);
     ctx.save();
     ctx.font = 'bold 20px "PingFang SC", "Microsoft YaHei", sans-serif';
     const textW = Math.min(640, Math.max(260, ctx.measureText(toast.text).width + 56));
