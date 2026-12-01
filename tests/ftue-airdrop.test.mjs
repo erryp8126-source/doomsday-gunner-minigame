@@ -471,7 +471,7 @@ test('Renderer 主菜单首局减压、复活透明信息与结算页成长差�
   assert.equal(firstRunBoxes.includes('menu_super_start'), false, '首局菜单隐藏满配广告按钮');
   assert.equal(firstRunBoxes.includes('menu_start'), true);
   assert.ok(drawnTexts.includes('开始突围'));
-  assert.ok(drawnTexts.includes('完成第 1 关解锁（奖励丰厚金币）'));
+  assert.ok(drawnTexts.includes('模式选择'));
 
   // 2. 非首局 (totalRunsPlayed >= 1)：出现次级「看广告满配开局」按钮
   drawnTexts.length = 0;
@@ -489,6 +489,8 @@ test('Renderer 主菜单首局减压、复活透明信息与结算页成长差�
   assert.ok(drawnTexts.includes('本局已累计获得 88 金币'));
   assert.ok(drawnTexts.includes('复活立即恢复 6 名队友并清空周围尸潮'));
   assert.ok(drawnTexts.some((t) => t.includes('本局剩余 1 次')));
+  renderer.renderReviveModal(makeSnap(1, { bossRef: { active: true, hp: 8, maxHp: 100 } }), dummyActions);
+  assert.ok(drawnTexts.includes('尸王剩余 8% 生命'));
 
   // 4. 结算页：首次解锁无尽 + 升级差额精准引导 + 金币充足提示
   drawnTexts.length = 0;
@@ -503,7 +505,7 @@ test('Renderer 主菜单首局减压、复活透明信息与结算页成长差�
     dummyActions,
   );
   assert.ok(drawnTexts.includes('已解锁新模式：无尽狂潮！'));
-  assert.ok(drawnTexts.includes('普通领取后还差 20 金币，视频奖励可凑齐升级所需'));
+  assert.ok(drawnTexts.includes('看完可升攻击'));
   assert.ok(drawnTexts.includes('领取 40 金币并挑战下一关'));
   assert.ok(drawnTexts.includes('看视频领 120 金币'));
   assert.ok(drawnTexts.includes('额外 +80 金币'));
@@ -541,7 +543,7 @@ test('Renderer 主菜单首局减压、复活透明信息与结算页成长差�
     dummyActions,
   );
   assert.ok(drawnTexts.includes('新纪录！最高波次突破至第 4 波！'));
-  assert.ok(drawnTexts.includes('金币已充足，可升级战力'));
+  assert.ok(drawnTexts.includes('普通领取可升攻击｜看完可扩队至 3 人'));
   assert.ok(drawnTexts.includes('领取 100 金币并再战无尽'));
   assert.ok(drawnTexts.includes('去升级'));
 
@@ -596,6 +598,49 @@ test('尸王警报占用战斗提示位时暂停累计新手引导显示时长',
   engine.resetBossState();
   engine.update(0.05);
   assert.equal(engine.pendingGuideVisibleSec, 0.05);
+});
+
+test('首次开局获得练习霰弹桶，重盾关双路呈现火箭筒和敌人', () => {
+  const { engine, saveManager } = createEngineHarness();
+  engine.renderActions.onStartBattle();
+  engine.spawnBarrel();
+  const first = engine.barrelPool.getRawItems().find(b => b.active);
+  assert.equal(first.startsPracticeWave, true);
+  assert.equal(first.rewardWeapon, 'shotgun');
+  assert.equal(first.hp, 4);
+  saveManager.unlockAllForDebug(30);
+  saveManager.selectLevel(6);
+  engine.renderActions.onStartBattle();
+  engine.spawnBarrel();
+  assert.ok(engine.barrelPool.getRawItems().some(b => b.active && b.rewardWeapon === 'rocket'));
+  assert.equal(engine.zombiePool.getRawItems().filter(z => z.active && z.kind === 'tank').length, 3);
+});
+
+test('新增关卡从正常入口触发编排波次，并在最后一关正确重玩', async () => {
+  const { engine, saveManager } = createEngineHarness();
+  saveManager.unlockAllForDebug(30);
+  for (const [id, kind] of [[16, 'supply'], [17, 'crossfire'], [19, 'armored']]) {
+    saveManager.selectLevel(id);
+    engine.renderActions.onStartBattle();
+    assert.equal(engine.currentLevel.encounter, kind);
+    engine.elapsed = 9;
+    engine.spawnBarrel();
+    const barrels = engine.barrelPool.getRawItems().filter(b => b.active);
+    const zombies = engine.zombiePool.getRawItems().filter(z => z.active);
+    if (kind === 'supply') assert.deepEqual(barrels.map(b => b.rewardType).sort(), ['squad', 'weapon']);
+    if (kind === 'crossfire') assert.equal(zombies.filter(z => z.kind === 'runner').length, 6);
+    if (kind === 'armored') {
+      assert.equal(zombies.filter(z => z.kind === 'tank').length, 3);
+      assert.equal(barrels[0].rewardWeapon, 'rocket');
+    }
+  }
+  for (const [id, next] of [[15, 16], [29, 30], [30, 30]]) {
+    saveManager.selectLevel(id);
+    engine.renderActions.onStartBattle();
+    engine.triggerGameOver(true);
+    await engine.renderActions.onRestartBattle();
+    assert.equal(engine.currentLevel.id, next);
+  }
 });
 
 test('结算升级入口自动领取基础金币，升级后返回可继续下一关且金币不重复发放', async () => {

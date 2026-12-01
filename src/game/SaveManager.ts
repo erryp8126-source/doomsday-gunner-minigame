@@ -6,6 +6,23 @@ const STORAGE_KEY = 'doomsday_gunner_save_v2';
 
 export const MAX_UPGRADE_LEVEL = 20;
 
+// Both balances include the player's wallet and represent alternative payouts.
+export function getVideoUpgradeHint(save: SaveData, costs: Record<'attack' | 'firerate' | 'squad', number>,
+  ordinaryBalance: number, videoBalance: number, alreadyPaid = false): string {
+  let ordinary = '';
+  let newlyAvailable = '';
+  for (const type of ['attack', 'firerate', 'squad'] as const) {
+    const level = type === 'attack' ? save.attackLevel : type === 'firerate' ? save.fireRateLevel : save.squadLevel;
+    if (level >= (type === 'squad' ? 6 : MAX_UPGRADE_LEVEL)) continue;
+    const action = type === 'attack' ? '升攻击' : type === 'firerate' ? '升射速' : `扩队至 ${level + 1} 人`;
+    if (costs[type] <= ordinaryBalance) ordinary ||= action;
+    else if (costs[type] <= videoBalance) newlyAvailable ||= action;
+  }
+  if (!newlyAvailable) return '';
+  const prefix = ordinary ? (alreadyPaid ? '当前可' : '普通领取可') + ordinary + '｜' : '';
+  return prefix + '看完可' + newlyAvailable;
+}
+
 const VALID_SKIN_IDS: ReadonlySet<SkinId> = new Set(['standard', 'crimson', 'pulse', 'dragon']);
 
 function sanitizeInt(
@@ -31,6 +48,7 @@ export function getTodayDateKey(): string {
 
 export function createDefaultSaveData(): SaveData {
   return {
+    operationRecords: {},
     coins: 0,
     bestKills: 0,
     unlockedLevel: 1,
@@ -88,8 +106,8 @@ export class SaveManager {
       }
       const obj = parsed as Record<string, unknown>;
       const maxLv = Math.max(1, LEVELS.length);
-      const unlockedLevel = sanitizeInt(obj.unlockedLevel, defaults.unlockedLevel, 1, maxLv);
-      const selectedLevel = sanitizeInt(obj.selectedLevel, defaults.selectedLevel, 1, unlockedLevel);
+      let unlockedLevel = sanitizeInt(obj.unlockedLevel, defaults.unlockedLevel, 1, maxLv);
+      let selectedLevel = sanitizeInt(obj.selectedLevel, defaults.selectedLevel, 1, unlockedLevel);
 
       const rawSkinProg =
         obj.skinAdProgress && typeof obj.skinAdProgress === 'object' && !Array.isArray(obj.skinAdProgress)
@@ -115,7 +133,17 @@ export class SaveManager {
           )
         : [];
 
+      // 旧版最后一关通关时只记录里程碑，未能解锁当时尚不存在的下一关。
+      if (unlockedLevel < maxLv && claimedMilestones.includes(unlockedLevel)) {
+        if (selectedLevel === unlockedLevel) selectedLevel++;
+        unlockedLevel++;
+      }
+
       return {
+        operationRecords: Object.fromEntries(Object.entries(obj.operationRecords ?? {}).filter(
+          ([key, value]) => /^(hunt-[0-2]-[01]-[0-2]|escort-[0-2]-[01])$/.test(key) &&
+            typeof value === 'number' && Number.isFinite(value) && value > 0,
+        )),
         coins: sanitizeInt(obj.coins, defaults.coins, 0),
         bestKills: sanitizeInt(obj.bestKills, defaults.bestKills, 0),
         unlockedLevel,

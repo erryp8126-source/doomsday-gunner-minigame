@@ -10,6 +10,7 @@ import { SKINS, WEAPONS, getSkinDef } from '../config/weapons';
 import type { PlatformSDK } from '../sdk/PlatformSDK';
 import { AssetLoader } from './AssetLoader';
 import { ObjectPool } from './ObjectPool';
+import { OperationScreen } from './OperationScreen';
 import { Renderer, type RenderActions, type RenderSnapshot } from './Renderer';
 import { SaveManager } from './SaveManager';
 import { computeScreenLayout, computeStageLayout } from './stageLayout';
@@ -204,6 +205,7 @@ export class GameEngine {
   private readonly saveManager: SaveManager;
   private readonly assetLoader: AssetLoader;
   private readonly renderer: Renderer;
+  private readonly operations: OperationScreen;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly adHooks: AdHooks;
 
@@ -280,6 +282,7 @@ export class GameEngine {
   private elapsed = 0;
   private zombieTimer = 0.55;
   private barrelTimer = 1.5;
+  private encounterIndex = 0;
   private gateTimer = 6.5;
   private bossSpawned = false;
   private bossRef: Zombie | null = null;
@@ -520,6 +523,10 @@ export class GameEngine {
     }
     this.ctx = ctx;
     this.renderer = new Renderer(ctx, this.assetLoader);
+    this.operations = new OperationScreen(ctx, this.assetLoader, this.saveManager,
+      () => this.setState('MENU'), () => this.renderActions.onStartEndless(),
+      () => this.requestRewardedAction('result_double', '额外行动金币'),
+      (sound) => this.sdk.playSound(sound));
     this.syncCanvasResolution();
 
     const initSave = this.saveManager.getData();
@@ -600,6 +607,10 @@ export class GameEngine {
     };
 
     this.renderActions = {
+      onOpenOperations: () => {
+        this.operations.open();
+        this.setState('OPERATIONS');
+      },
       onStartSuperBattle: async () => {
         if (this.state !== 'MENU') return;
         const expectedState = this.state;
@@ -739,6 +750,9 @@ export class GameEngine {
           if (this.state !== expectedState || this.sessionEpoch !== epoch) {
             return;
           }
+          if (expectedState === 'RESULT' && this.mode === 'campaign' && this.isVictory) {
+            this.saveManager.selectLevel(Math.min(this.currentLevel.id + 1, LEVELS.length));
+          }
           this.startGame(this.mode, false, preserveStuckAssist);
         } finally {
           this.navTransitionBusy = false;
@@ -865,6 +879,10 @@ export class GameEngine {
       this.sdk.bindInput({
         onTap: (lx, ly) => {
           if (this.pausedByAd) return;
+          if (this.state === 'OPERATIONS') {
+            this.operations.tap(lx, ly);
+            return;
+          }
           const hit = this.renderer.hitBoxes.handleTap(lx, ly);
           if (hit) {
             this.sdk.playSound('click');
@@ -872,6 +890,7 @@ export class GameEngine {
         },
         onDragStart: () => {},
         onDragMove: (_lx, _ly, deltaX) => {
+          if (this.state === 'OPERATIONS' && !this.pausedByAd) this.operations.move(deltaX);
           if (this.state === 'PLAYING' && !this.pausedByAd) {
             if (this.tutorialActive) {
               this.tutorialDragAccum += Math.abs(deltaX);
@@ -894,6 +913,7 @@ export class GameEngine {
     this.unbindFns.push(
       this.sdk.onVisibilityChange(
         () => {
+          if (this.state === 'OPERATIONS') this.operations.pause();
           if (this.state === 'PLAYING') {
             this.pauseBattle();
           } else {
@@ -1021,6 +1041,7 @@ export class GameEngine {
   }
 
   public syncSaveAfterReset(): void {
+    this.operations.open();
     this.sdk.stopBattleRecording();
     const data = this.saveManager.getData();
     this.currentLevel = getLevelConfig(data.selectedLevel);
@@ -1179,6 +1200,7 @@ export class GameEngine {
 
     this.elapsed = 0;
     this.zombieTimer = 0.55;
+    this.encounterIndex = 0;
     this.barrelTimer = this.currentLevel.theme === 'gold' ? 0.8 : 1.5;
     this.gateTimer = this.currentLevel.theme === 'gold' ? 3.5 : 6.5;
     this.bossSpawned = false;
@@ -1296,6 +1318,10 @@ export class GameEngine {
   }
 
   private update(dt: number): void {
+    if (this.state === 'OPERATIONS') {
+      if (!this.pausedByAd) this.operations.update(dt, this.keyAxis);
+      return;
+    }
     this.clock += dt;
     if (this.toast) {
       this.toast.timer -= dt;
@@ -1541,6 +1567,7 @@ export class GameEngine {
     overrideLaneX?: number,
     overrideCount?: number,
     overrideBaseY?: number,
+    forcedKind?: 'tank',
   ): void {
     if (this.zombiePool.activeCount >= 125) return;
     const lv = this.currentLevel;
@@ -1570,13 +1597,13 @@ export class GameEngine {
       const runnerStartProg = lv.theme === 'speed' ? 0 : 0.12;
       const tankStartProg = lv.theme === 'shield' ? 0.06 : 0.24;
 
-      if (prog >= runnerStartProg && r < lv.runnerRate) {
+      if (!forcedKind && prog >= runnerStartProg && r < lv.runnerRate) {
         kind = 'runner';
         hp = Math.floor(baseHp * 0.78);
         speed = Math.round((205 + prog * 58) * 1.18);
         scale = 0.96;
         radius = 26;
-      } else if (prog >= tankStartProg && r > 1 - lv.tankRate) {
+      } else if (forcedKind === 'tank' || (prog >= tankStartProg && r > 1 - lv.tankRate)) {
         kind = 'tank';
         hp = Math.floor(baseHp * 2.6);
         speed = 86 + prog * 22;
@@ -1955,7 +1982,7 @@ export class GameEngine {
     }
   }
 
-  private spawnSingleBarrel(laneX: number, y: number, forcedIdx?: number): number {
+  private spawnSingleBarrel(laneX: number, y: number, forcedIdx?: number, practice = false): number {
     const b = this.barrelPool.acquire();
     const lv = this.currentLevel;
     const prog = Math.min(1, this.elapsed / lv.duration);
@@ -1977,8 +2004,9 @@ export class GameEngine {
 
     b.x = laneX;
     b.y = y;
-    b.hp = hp;
-    b.maxHp = hp;
+    b.startsPracticeWave = practice;
+    b.hp = practice ? 4 : hp;
+    b.maxHp = b.hp;
     b.speed = 148 + prog * 24;
     b.radius = 52;
     b.rewardType = pick.type;
@@ -1993,6 +2021,42 @@ export class GameEngine {
   }
 
   private spawnBarrel(): void {
+    const level = this.currentLevel;
+    if (this.mode === 'campaign' && this.encounterIndex === 0) {
+      if (level.id === 1 && this.saveManager.getData().totalRunsPlayed === 1) {
+        this.encounterIndex++;
+        this.spawnSingleBarrel(BARREL_LANE_XS[1], 70, 0, true);
+        return;
+      }
+      if (level.id === 6) {
+        this.encounterIndex++;
+        this.spawnZombieWave(BARREL_LANE_XS[0], 3, 65, 'tank');
+        this.spawnSingleBarrel(BARREL_LANE_XS[2], 35, 2);
+        return;
+      }
+    }
+    const encounter = level.encounters?.[this.encounterIndex] ?? level.encounter;
+    if (encounter && !this.bossSpawned && !this.bossState.alertPending &&
+        this.encounterIndex < 3 && this.elapsed >= 8 + this.encounterIndex * 16) {
+      const fromLeft = this.encounterIndex % 2 === 0;
+      const lane = BARREL_LANE_XS[fromLeft ? 0 : 2];
+      const opposite = BARREL_LANE_XS[fromLeft ? 2 : 0];
+      this.encounterIndex++;
+      if (encounter === 'armored') {
+        this.spawnZombieWave(lane, 3, level.id === 25 ? 60 : -60, 'tank');
+        this.spawnSingleBarrel(opposite, -75, 2);
+      } else if (encounter === 'supply') {
+        this.spawnSingleBarrel(lane, -75, this.encounterIndex - 1);
+        this.spawnSingleBarrel(opposite, -75, 4);
+      } else {
+        for (let i = 0; i < 3; i++) {
+          this.spawnFlankRunner(lane, -55 - 50 * i);
+          this.spawnFlankRunner(opposite, -265 - 50 * i);
+        }
+        this.spawnSingleBarrel(BARREL_LANE_XS[1], -75);
+      }
+      return;
+    }
     if (this.elapsed >= 10 && !this.bossSpawned && Math.random() < 0.35) {
       if (Math.random() < 0.5) {
         // 左右并列双木桶，诱发路径取舍
@@ -2276,6 +2340,9 @@ export class GameEngine {
             this.spawnParticles(br.x, br.y, '#ffe066', 10, 210, 6);
             if (br.rewardType === 'weapon') {
               this.weaponId = br.rewardWeapon;
+              if (br.startsPracticeWave) {
+                for (const x of BARREL_LANE_XS) this.spawnZombieWave(x, 1, 60);
+              }
               this.triggerWeaponBanner(br.rewardWeapon);
               this.spawnFloatText(br.x, br.y - 25, `装备 ${br.rewardLabel}`, '#38bdf8', 34);
             } else if (br.rewardType === 'squad') {
@@ -2756,6 +2823,14 @@ export class GameEngine {
   }
 
   private render(): void {
+    if (this.state === 'OPERATIONS') {
+      this.ctx.save();
+      this.ctx.setTransform(this.canvasScale, 0, 0, this.canvasScale, this.canvasOffsetX, this.canvasOffsetY);
+      this.operations.draw(this.sdk.getLogicalSafeInsets().top);
+      this.ctx.restore();
+      this.paintLetterbox();
+      return;
+    }
     const save = this.saveManager.getData();
     const insets = this.sdk.getLogicalSafeInsets();
     const snap = this.renderSnapshot;

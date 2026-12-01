@@ -21,6 +21,7 @@ export function isBossWave(mode: GameMode, endlessWave: number): boolean {
 
 export type GameState =
   | 'MENU'
+  | 'OPERATIONS'
   | 'PRE_BATTLE'
   | 'PLAYING'
   | 'PAUSED'
@@ -73,7 +74,10 @@ export interface SkinDef {
 
 export type LevelTheme = 'normal' | 'speed' | 'shield' | 'gold';
 
+type Encounter = 'crossfire' | 'armored' | 'supply';
 export interface LevelConfig {
+  encounter?: Encounter;
+  encounters?: readonly [Encounter, Encounter, Encounter];
   id: number;
   name: string;
   subtitle: string;
@@ -136,6 +140,7 @@ export interface Zombie extends PoolItem {
 }
 
 export interface Barrel extends PoolItem {
+  startsPracticeWave?: boolean;
   x: number;
   y: number;
   hp: number;
@@ -255,6 +260,7 @@ export interface HitRect {
 }
 
 export interface SaveData {
+  operationRecords: Record<string, number>;
   coins: number;
   bestKills: number;
   unlockedLevel: number;

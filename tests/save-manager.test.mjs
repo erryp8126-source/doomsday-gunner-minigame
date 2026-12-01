@@ -12,6 +12,47 @@ function createStorageSdk() {
   };
 }
 
+test('结算提示只推荐视频新增的可购买升级，满级项目除外', () => {
+  const { SaveManager, getVideoUpgradeHint } = loadTs('src/game/SaveManager.ts');
+  const save = new SaveManager(createStorageSdk()).getData();
+  const costs = { attack: 60, firerate: 60, squad: 120 };
+  assert.equal(getVideoUpgradeHint(save, costs, 29, 58), '');
+  assert.equal(getVideoUpgradeHint(save, costs, 30, 60), '看完可升攻击');
+  assert.equal(getVideoUpgradeHint(save, costs, 60, 119), '');
+  assert.equal(getVideoUpgradeHint(save, costs, 60, 120), '普通领取可升攻击｜看完可扩队至 3 人');
+  assert.equal(getVideoUpgradeHint(save, costs, 120, 240), '');
+  save.attackLevel = 20;
+  assert.equal(getVideoUpgradeHint(save, costs, 59, 60), '看完可升射速');
+  save.fireRateLevel = 20;
+  save.squadLevel = 6;
+  assert.equal(getVideoUpgradeHint(save, costs, 0, 9999), '');
+});
+
+test('15关旧档续玩与新里程碑奖励', () => {
+  const { SaveManager } = loadTs('src/game/SaveManager.ts');
+  for (const [claimed, selected, expectedUnlocked, expectedSelected] of [
+    [[], 15, 15, 15], [[15], 15, 16, 16], [[15], 8, 16, 8],
+  ]) {
+    const sdk = createStorageSdk();
+    sdk.setStorage('doomsday_gunner_save_v2', JSON.stringify({
+      unlockedLevel: 15, selectedLevel: selected, claimedMilestones: claimed, coins: 123,
+    }));
+    const sm = new SaveManager(sdk);
+    assert.equal(sm.getData().unlockedLevel, expectedUnlocked);
+    assert.equal(sm.getData().selectedLevel, expectedSelected);
+    assert.equal(sm.getData().coins, 123);
+  }
+  const sdk = createStorageSdk();
+  const sm = new SaveManager(sdk);
+  for (let id = 1; id <= 30; id++) sm.markLevelCleared(id, 30);
+  for (const id of [20, 25, 30]) assert.equal(sm.markLevelCleared(id, 30).newlyClaimedMilestone, null);
+  const data = new SaveManager(sdk).getData();
+  assert.equal(data.coins, 7500);
+  assert.equal(data.selectedLevel, 30);
+  assert.equal(data.unlockedLevel, 30);
+  assert.deepEqual(data.claimedMilestones, [1, 5, 10, 15, 20, 25, 30]);
+});
+
 test('SaveManager 默认存档字段与初始未解锁状态正确', () => {
   const { SaveManager } = loadTs('src/game/SaveManager.ts');
   const sdk = createStorageSdk();

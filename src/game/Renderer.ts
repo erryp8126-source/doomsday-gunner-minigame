@@ -1,5 +1,6 @@
-import { getLevelThemeMeta } from '../config/levels';
+import { CAMPAIGN_CHAPTERS, LEVELS, getLevelThemeMeta } from '../config/levels';
 import { SKINS } from '../config/weapons';
+import { getVideoUpgradeHint } from './SaveManager';
 import type { RecorderSnapshot, SidebarStatus } from '../sdk/PlatformSDK';
 import type { AssetLoader } from './AssetLoader';
 import {
@@ -124,6 +125,7 @@ export interface RenderSnapshot {
 }
 
 export interface RenderActions {
+  onOpenOperations: () => void;
   onStartSuperBattle: () => void;
   onStartBattle: () => void;
   onStartEndless: () => void;
@@ -242,23 +244,13 @@ export class Renderer {
     pulseScale: 1,
   };
 
-  private readonly menuEndlessBtnStyle: ButtonStyle = {
-    fillTop: '#9333ea',
-    fillBottom: '#6b21a8',
-    borderColor: '#f5d0fe',
-    fontSize: 26,
-    subText: '',
-    subTextColor: '#fde047',
-    radius: 16,
-  };
-
-  private readonly menuEndlessLockedBtnStyle: ButtonStyle = {
+  private readonly menuModesStyle: ButtonStyle = {
     fillTop: '#475569',
     fillBottom: '#334155',
     borderColor: '#64748b',
     textColor: '#cbd5e1',
     fontSize: 24,
-    subText: '完成第 1 关解锁（奖励丰厚金币）',
+    subText: '无尽尸潮 · 尸王讨伐 · 车队护送',
     subTextColor: '#fde047',
     radius: 16,
   };
@@ -1838,8 +1830,8 @@ export class Renderer {
     const titleFontSize = isCapsule ? 50 : 60;
     const titleY = isCapsule ? top + 142 : 174;
     const levelY = titleY + (isCapsule ? 48 : 46);
-    const hasThemeTag = snap.level.theme !== 'normal';
-    const levelBottom = levelY + (hasThemeTag ? 78 : 48);
+    const chapter = CAMPAIGN_CHAPTERS[Math.floor((snap.level.id - 1) / 5)];
+    const levelBottom = levelY + 78;
     const bossAvailH = Math.max(0, 472 + offsetY - levelBottom);
     const bossSize = bossAvailH >= 48 ? Math.min(196, Math.round(bossAvailH - 12)) : 0;
     const bossY = levelBottom + Math.round((bossAvailH - bossSize) * 0.5);
@@ -1874,12 +1866,12 @@ export class Renderer {
     ctx.fillStyle = '#e0f2fe';
     ctx.font = 'bold 21px "PingFang SC", "Microsoft YaHei", sans-serif';
     ctx.fillText(
-      `第${snap.level.id}关·${snap.level.name}（已解锁 ${snap.save.unlockedLevel} 关）`,
+      `第${snap.level.id}关·${snap.level.name}（已解锁 ${snap.save.unlockedLevel}/${LEVELS.length}）`,
       LOGICAL_WIDTH / 2,
       levelY + 24,
     );
 
-    if (hasThemeTag) {
+    {
       const themeMeta = getLevelThemeMeta(snap.level.theme);
       const pillW = 248;
       const pillY = levelY + 50;
@@ -1893,7 +1885,7 @@ export class Renderer {
       ctx.font = `800 15px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`主题关 · ${themeMeta.label}`, LOGICAL_WIDTH / 2, pillY + 12);
+      ctx.fillText(`${chapter} · ${themeMeta.label}`, LOGICAL_WIDTH / 2, pillY + 12, pillW - 12);
     }
 
     if (!disableInteraction) {
@@ -1936,7 +1928,9 @@ export class Renderer {
     }
 
     // 纪录、称号与涂装条
-    const titlePrefix = snap.hasFinalHonorBadge
+    const titlePrefix = snap.save.claimedMilestones.includes(30)
+      ? '【守望黎明】 '
+      : snap.hasFinalHonorBadge
       ? '【末日传奇】 '
       : snap.hasEliteTitle
         ? '【精英战区】 '
@@ -1961,7 +1955,7 @@ export class Renderer {
     ctx.font = `800 16px ${FONT_FAMILY}`;
     const milestoneText = snap.nextMilestone
       ? `距离下一里程碑：通关第 ${snap.nextMilestone.clearLevel} 关解锁${snap.nextMilestone.titleText}`
-      : '终极荣誉徽章已解锁：末日传奇（主线 15 关全通）';
+      : `主线 ${LEVELS.length} 关全部通关`;
     ctx.fillText(milestoneText, LOGICAL_WIDTH / 2, 514 + offsetY);
 
     this.renderUpgradeCards(snap, actions, 540 + offsetY, disableInteraction);
@@ -1983,11 +1977,6 @@ export class Renderer {
         this.menuStartBtnStyle,
       );
 
-      this.menuEndlessBtnStyle.subText =
-        snap.save.endlessBestWave > 0
-          ? `最高第 ${snap.save.endlessBestWave} 波 · 最高击杀 ${snap.save.endlessBestKills}`
-          : '40秒进阶·偶数波强化尸王';
-
       if (snap.save.totalRunsPlayed === 0) {
         drawButton(
           ctx,
@@ -1997,9 +1986,9 @@ export class Renderer {
           (isCapsule ? 802 : 808) + offsetY,
           LOGICAL_WIDTH - 192,
           74,
-          '无尽狂潮模式',
-          actions.onStartEndless,
-          snap.endlessUnlocked ? this.menuEndlessBtnStyle : this.menuEndlessLockedBtnStyle,
+          '模式选择',
+          actions.onOpenOperations,
+          this.menuModesStyle,
         );
         ctx.fillStyle = '#cbd5e1';
         ctx.font = `700 18px ${FONT_FAMILY}`;
@@ -2031,9 +2020,9 @@ export class Renderer {
           (isCapsule ? 880 : 890) + offsetY,
           LOGICAL_WIDTH - 192,
           isCapsule ? 72 : 74,
-          '无尽狂潮模式',
-          actions.onStartEndless,
-          snap.endlessUnlocked ? this.menuEndlessBtnStyle : this.menuEndlessLockedBtnStyle,
+          '模式选择',
+          actions.onOpenOperations,
+          this.menuModesStyle,
         );
       }
     }
@@ -2338,8 +2327,10 @@ export class Renderer {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#fecaca';
     ctx.font = '800 24px "PingFang SC", "Microsoft YaHei", sans-serif';
-    const reviveSubText =
-      snap.mode === 'endless'
+    const boss = snap.bossRef;
+    const reviveSubText = boss?.active && !boss.dying && boss.hp > 0 && boss.maxHp > 0
+      ? `尸王剩余 ${Math.min(100, Math.ceil(100 * boss.hp / boss.maxHp))}% 生命`
+      : snap.mode === 'endless'
         ? `当前进度：无尽第 ${snap.endlessWave} 波 · 击杀 ${snap.kills}`
         : `当前突围进度：${snap.reviveProgressPct}%`;
     ctx.fillText(reviveSubText, LOGICAL_WIDTH / 2, 382);
@@ -2417,7 +2408,7 @@ export class Renderer {
       snap.mode === 'endless'
         ? '无尽挑战结算'
         : snap.isVictory
-          ? '防线突围成功'
+          ? snap.level.id === 30 ? '黎明灯塔已点亮' : '防线突围成功'
           : '突围行动失败';
     const resultBorder =
       snap.mode === 'endless' ? '#a855f7' : snap.isVictory ? '#22c55e' : '#ef4444';
@@ -2476,7 +2467,8 @@ export class Renderer {
           ms.rewardCoins > 0
             ? `里程碑达成！已奖励 ${ms.rewardCoins} 金币 · ${ms.badgeText}`
             : `里程碑达成！已解锁${ms.titleText}`;
-        ctx.fillText(msPraise, LOGICAL_WIDTH / 2, 384);
+        const newMode = ms.clearLevel === 5 ? ' · 开放尸王讨伐' : ms.clearLevel === 10 ? ' · 开放车队护送' : '';
+        ctx.fillText(msPraise + newMode, LOGICAL_WIDTH / 2, 384, LOGICAL_WIDTH - 188);
       } else if (snap.justUnlockedEndless) {
         ctx.fillStyle = '#4ade80';
         ctx.font = '900 22px "PingFang SC", "Microsoft YaHei", sans-serif';
@@ -2497,16 +2489,19 @@ export class Renderer {
     const bonusCoins = videoCoins - snap.runCoins;
 
     const gapInfo = snap.upgradeGap;
+    const videoHint = snap.resultClaimed ? '' : getVideoUpgradeHint(snap.save, snap.upgradeCosts,
+      snap.save.coins + snap.runCoins, snap.save.coins + videoCoins);
     let growthText = '';
     let growthReady = false;
     if (gapInfo.allMaxed) {
       growthText = '全部局外战力已满级，冲刺更高无尽波次！';
       growthReady = true;
+    } else if (videoHint) {
+      growthText = videoHint;
+      growthReady = gapInfo.canUpgradeNow;
     } else if (gapInfo.canUpgradeNow) {
       growthText = '金币已充足，可升级战力';
       growthReady = true;
-    } else if (!snap.resultClaimed && snap.save.coins + videoCoins >= gapInfo.minCost) {
-      growthText = `普通领取后还差 ${gapInfo.gap} 金币，视频奖励可凑齐升级所需`;
     } else if (!snap.resultClaimed) {
       growthText = `普通领取后，距离下次升级还差 ${gapInfo.gap} 金币`;
     } else {
@@ -2521,9 +2516,16 @@ export class Renderer {
     ctx.stroke();
     ctx.fillStyle = growthReady ? '#bbf7d0' : '#fde047';
     ctx.font = '800 19px "PingFang SC", "Microsoft YaHei", sans-serif';
-    ctx.fillText(growthText, LOGICAL_WIDTH / 2, 476);
+    ctx.fillText(growthText, LOGICAL_WIDTH / 2, 476, LOGICAL_WIDTH - 168);
 
-    const nextAction = snap.mode === 'endless' ? '再战无尽' : snap.isVictory ? '挑战下一关' : '再次挑战';
+    let nextAction = '再次挑战';
+    if (snap.mode === 'endless') nextAction = '再战无尽';
+    else if (snap.isVictory) nextAction = snap.level.id < LEVELS.length ? '挑战下一关' : '重玩本关';
+    let nextPreview: string | undefined;
+    if (snap.mode === 'campaign' && snap.isVictory) {
+      if (snap.level.id === 5) nextPreview = '下一站 · 钢铁堡垒：重盾集结，留意火箭筒桶';
+      if (snap.level.id === 15) nextPreview = '新战区 · 沿海撤离线：从海堤公路出发';
+    }
     drawButton(
       ctx,
       this.hitBoxes,
@@ -2538,6 +2540,7 @@ export class Renderer {
         fillTop: '#0ea5e9',
         fillBottom: '#0284c7',
         fontSize: 28,
+        subText: nextPreview,
         radius: 16,
       },
     );
