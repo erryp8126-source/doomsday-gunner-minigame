@@ -87,6 +87,28 @@ test.afterEach(() => {
   globalThis.tt = undefined;
 });
 
+test('抖音录屏快速重开等待上局停止回调，放弃后不会补开', () => {
+  let starts = 0, stops = 0, onStop;
+  const recorder = {
+    start() { starts++; }, stop() { stops++; }, onStop(cb) { onStop = cb; },
+  };
+  const { sdk } = createSdk('douyin', { extra: { getGameRecorderManager: () => recorder } });
+  sdk.startBattleRecording();
+  sdk.stopBattleRecording();
+  sdk.startBattleRecording();
+  sdk.startBattleRecording();
+  assert.equal(stops, 1);
+  onStop({ videoPath: 'previous.mp4', duration: 6000 });
+  assert.equal(starts, 2);
+  assert.equal(sdk.getRecorderSnapshot().hasVideo, false);
+  sdk.stopBattleRecording();
+  sdk.startBattleRecording();
+  sdk.stopBattleRecording();
+  onStop({});
+  assert.equal(starts, 2);
+  assert.equal(stops, 2);
+});
+
 // ---------- 画面适配 ----------
 
 test('舞台布局在长屏与平板上保持等比并居中', () => {

@@ -5,6 +5,10 @@ export const HUNTS = ['熔岩尸王', '铁壁督军', '长夜领主'];
 export const ROUTES = ['海堤撤离线', '地下补给线', '黎明灯塔线'];
 export const GUNS = ['霰弹枪', '加特林', '火箭筒'];
 const FIRE_SOUNDS = ['shotgun', 'gatling', 'rocket'] as const;
+const SHOT_INTERVAL = [0.58, 0.16, 0.85];
+const SHOT_DAMAGE = [32, 10, 49];
+const ROUTE_DURATION = [75, 80, 86];
+const COMBAT_STEP = 1 / 60;
 const LANES = [220, 360, 500];
 export const PLAYER_LINE = 878;
 export const CART_LINE = 1010;
@@ -17,12 +21,17 @@ export const unitLabel: Record<UnitKind, string> = {
   raider: '袭车', heavy: '重盾', guard: '护卫', repair: '维修', weapon: '火力',
   switch: '装货开关', signal: '照明', short: '近路', safe: '维修道',
 };
-export const hostile = (u: Unit) => ['raider', 'heavy', 'guard'].includes(u.kind);
+export const hostile = (u: Unit) => u.kind === 'raider' || u.kind === 'heavy' || u.kind === 'guard';
 export function recordKey(mode: OperationMode, target: number, elite: boolean, gun: number) {
-  return [mode, target, Number(elite), ...(mode === 'hunt' ? [gun] : [])].join('-');
+  const key = `${mode}-${target}-${Number(elite)}`;
+  return mode === 'hunt' ? `${key}-${gun}` : key;
 }
 export function cleared(records: Record<string, number>, mode: OperationMode, target: number, elite: boolean) {
-  return GUNS.some((_, gun) => !!records[recordKey(mode, target, elite, gun)]);
+  if (mode === 'escort') return !!records[recordKey(mode, target, elite, 0)];
+  for (let gun = 0; gun < GUNS.length; gun++) {
+    if (records[recordKey(mode, target, elite, gun)]) return true;
+  }
+  return false;
 }
 
 export class OperationBattle {
@@ -59,6 +68,7 @@ export class OperationBattle {
   private attackCd = 3;
   private attack = 0;
   private shortRoute = false;
+  private remainingTime = 0;
 
   constructor(readonly mode: OperationMode, readonly target: number, readonly elite: boolean,
     public gun: number, private sound: (s: SoundEffectName) => void) {
@@ -72,8 +82,17 @@ export class OperationBattle {
     this.units.push({ kind, x, y, hp, speed, attacking: 0 });
   }
 
-  update(dt: number) {
-    if (this.won !== null) return;
+  update(dt: number, axis = 0) {
+    if (this.won !== null || dt <= 0 || !Number.isFinite(dt)) return;
+    this.remainingTime += dt;
+    while (this.remainingTime + 1e-10 >= COMBAT_STEP && this.won === null) {
+      this.remainingTime = Math.max(0, this.remainingTime - COMBAT_STEP);
+      this.move(axis * 500 * COMBAT_STEP);
+      this.step(COMBAT_STEP);
+    }
+  }
+
+  private step(dt: number) {
     this.elapsed += dt;
     this.shotFlash = Math.max(0, this.shotFlash - dt);
     if (this.mode === 'hunt') this.updateBoss(dt);
@@ -116,7 +135,11 @@ export class OperationBattle {
       }
       if (this.won !== null) break;
     }
-    this.units = this.units.filter(u => u.hp > 0);
+    let liveCount = 0;
+    for (const unit of this.units) {
+      if (unit.hp > 0) this.units[liveCount++] = unit;
+    }
+    this.units.length = liveCount;
   }
 
   private damage(amount: number, cause: string) {
@@ -150,7 +173,8 @@ export class OperationBattle {
         this.notice('拦截靠近尸王的护卫');
       } else if (this.target === 2) {
         const side = this.x < 360 ? 240 : 480;
-        this.warn(side, 132, 1.15);
+        // 锁定出招时的位置，预警出现后可以横移躲开。
+        this.warn(this.x, 132, 1.15);
         this.warn(720 - side, 80, this.elite ? 1.9 : 2.65, true);
       } else {
         this.warn(this.x, 110, 1.25, true, this.target === 0 && this.elite);
@@ -169,10 +193,12 @@ export class OperationBattle {
   }
 
   private updateRoute(dt: number) {
-    const duration = [75, 80, 86][this.target];
+    const duration = ROUTE_DURATION[this.target];
     if (this.stop > 0) {
       this.stop = Math.max(0, this.stop - dt);
-      if (!this.stop) this.units = this.units.filter(u => u.kind !== 'switch');
+      if (!this.stop) {
+        for (const unit of this.units) if (unit.kind === 'switch') unit.hp = 0;
+      }
     }
     else this.distance += dt / duration;
     if (this.distance >= 1) { this.distance = 1; this.won = true; return; }
@@ -210,10 +236,10 @@ export class OperationBattle {
 
   private fire() {
     const gun = this.gun;
-    this.shotCd += [0.58, 0.16, 0.85][gun];
+    this.shotCd += SHOT_INTERVAL[gun];
     this.shotFlash = 0.09;
     this.sound(FIRE_SOUNDS[gun]);
-    const damage = [32, 10, 49][gun] * (this.powerUntil > this.elapsed ? 1.55 : 1);
+    const damage = SHOT_DAMAGE[gun] * (this.powerUntil > this.elapsed ? 1.55 : 1);
     const reach = gun === 0 ? 100 : 48;
     let hit: Unit | undefined;
     for (const u of this.units) {

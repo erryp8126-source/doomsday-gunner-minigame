@@ -755,10 +755,9 @@ export class PlatformSDK {
   public startBattleRecording(): void {
     if (this.runtime === 'douyin' && this.ttRecorder) {
       if (this.ttRecorderRunning) {
-        const alreadyStopping = !this.recordingActive;
         this.pendingRestartRecording = true;
-        this.recordingActive = true;
-        if (!alreadyStopping) {
+        if (this.recordingActive) {
+          this.recordingActive = false;
           try {
             this.ttRecorder.stop();
           } catch {
@@ -792,7 +791,7 @@ export class PlatformSDK {
 
   public stopBattleRecording(): void {
     this.pendingRestartRecording = false;
-    if (!this.recordingActive && !this.ttRecorderRunning) return;
+    if (!this.recordingActive) return;
     this.recordingActive = false;
     if (this.runtime === 'douyin' && this.ttRecorder) {
       try {

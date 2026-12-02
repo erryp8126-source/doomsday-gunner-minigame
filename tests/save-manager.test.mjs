@@ -12,6 +12,29 @@ function createStorageSdk() {
   };
 }
 
+test('旧环境读取、更新再重载时保留金币、关卡和有效行动纪录', () => {
+  const { SaveManager } = loadTs('src/game/SaveManager.ts');
+  const sdk = createStorageSdk();
+  const original = Object.fromEntries;
+  try {
+    Object.fromEntries = undefined;
+    for (const records of [undefined, 'damaged', { 'escort-1-0': 87, invalid: 4 }]) {
+      sdk.setStorage('doomsday_gunner_save_v2', JSON.stringify({
+        coins: 1234, unlockedLevel: 12, selectedLevel: 11, operationRecords: records,
+      }));
+      const save = new SaveManager(sdk);
+      save.addCoins(20);
+      const data = new SaveManager(sdk).getData();
+      assert.equal(data.coins, 1254);
+      assert.equal(data.unlockedLevel, 12);
+      assert.equal(data.selectedLevel, 11);
+      assert.deepEqual(data.operationRecords, typeof records === 'object' ? { 'escort-1-0': 87 } : {});
+    }
+  } finally {
+    Object.fromEntries = original;
+  }
+});
+
 test('结算提示只推荐视频新增的可购买升级，满级项目除外', () => {
   const { SaveManager, getVideoUpgradeHint } = loadTs('src/game/SaveManager.ts');
   const save = new SaveManager(createStorageSdk()).getData();
@@ -48,9 +71,13 @@ test('15关旧档续玩与新里程碑奖励', () => {
   for (const id of [20, 25, 30]) assert.equal(sm.markLevelCleared(id, 30).newlyClaimedMilestone, null);
   const data = new SaveManager(sdk).getData();
   assert.equal(data.coins, 7500);
-  assert.equal(data.selectedLevel, 30);
-  assert.equal(data.unlockedLevel, 30);
+  assert.equal(data.selectedLevel, 31);
+  assert.equal(data.unlockedLevel, 31);
   assert.deepEqual(data.claimedMilestones, [1, 5, 10, 15, 20, 25, 30]);
+  const port = new SaveManager(sdk);
+  for (let id = 31; id <= 35; id++) port.markLevelCleared(id, 35);
+  port.markLevelCleared(35, 35);
+  assert.equal(new SaveManager(sdk).getData().coins, 10500);
 });
 
 test('SaveManager 默认存档字段与初始未解锁状态正确', () => {

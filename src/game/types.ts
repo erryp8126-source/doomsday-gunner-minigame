@@ -38,7 +38,7 @@ export type SkinId = 'standard' | 'crimson' | 'pulse' | 'dragon';
 
 export type ZombieKind = 'normal' | 'runner' | 'tank' | 'boss';
 
-export type BarrelRewardType = 'weapon' | 'squad' | 'rate';
+export type BarrelRewardType = 'weapon' | 'squad' | 'rate' | 'signal' | 'crane';
 
 export type GateBuffKind = 'squad' | 'rate';
 
@@ -74,7 +74,7 @@ export interface SkinDef {
 
 export type LevelTheme = 'normal' | 'speed' | 'shield' | 'gold';
 
-type Encounter = 'crossfire' | 'armored' | 'supply';
+type Encounter = 'crossfire' | 'armored' | 'supply' | 'blackout' | 'crane' | 'fork';
 export interface LevelConfig {
   encounter?: Encounter;
   encounters?: readonly [Encounter, Encounter, Encounter];
@@ -261,6 +261,9 @@ export interface HitRect {
 
 export interface SaveData {
   operationRecords: Record<string, number>;
+  pendingEscortBonuses: string[];
+  operationRewardDate: string;
+  operationRewardsUsed: number;
   coins: number;
   bestKills: number;
   unlockedLevel: number;

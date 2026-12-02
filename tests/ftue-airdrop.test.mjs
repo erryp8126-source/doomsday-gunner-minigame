@@ -9,7 +9,7 @@ function createEngineHarness(prepopulateSave, options = {}) {
   const weaponsMod = loadTs('src/config/weapons.ts', {
     mocks: { types: typesMod, adConfig: adConfigMod },
   });
-  const { SaveManager } = loadTs('src/game/SaveManager.ts', {
+  const saveModule = loadTs('src/game/SaveManager.ts', {
     mocks: { types: typesMod, levels: levelsMod },
   });
 
@@ -96,7 +96,7 @@ function createEngineHarness(prepopulateSave, options = {}) {
     removeStorage: (k) => store.delete(k),
   };
 
-  const saveManager = new SaveManager(fakeSdk);
+  const saveManager = new saveModule.SaveManager(fakeSdk);
   prepopulateSave?.(saveManager);
 
   const engineMod = loadTs('src/game/GameEngine.ts', {
@@ -121,7 +121,7 @@ function createEngineHarness(prepopulateSave, options = {}) {
           }
         },
       },
-      SaveManager: { SaveManager },
+      SaveManager: saveModule,
     },
   });
   const { GameEngine } = engineMod;
@@ -144,6 +144,71 @@ function createEngineHarness(prepopulateSave, options = {}) {
     triggerVisibilityHide: () => visibilityOnHide?.(),
   };
 }
+
+test('行动结算立即绘制广告反馈，超时和提前返回均清除提示', async () => {
+  const reason = '暂无可用广告，请稍后再试';
+  const { engine } = createEngineHarness(sm => { sm.getData().unlockedLevel = 12; }, {
+    adHooks: { requestRewarded: async () => { engine.showToast(reason); return false; } },
+  });
+  engine.renderActions.onOpenOperations();
+  engine.operations.pick('hunt');
+  engine.operations.start();
+  engine.operations.battle.won = true;
+  engine.update(.05);
+  await engine.operations.claim();
+  const messages = [];
+  engine.renderer.renderToast = toast => messages.push(toast.text);
+  engine.render();
+  assert.deepEqual(messages, [reason]);
+  engine.update(2.2);
+  engine.render();
+  assert.deepEqual(messages, [reason]);
+  await engine.operations.claim();
+  engine.operations.back();
+  assert.equal(engine.toast, null);
+});
+
+test('行动模式切回前台保持暂停，继续、重开和放弃正确计数并收尾录屏', () => {
+  const h = createEngineHarness(sm => { sm.getData().unlockedLevel = 12; });
+  const { engine, saveManager } = h;
+  const raf = globalThis.requestAnimationFrame;
+  const cancel = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  try {
+    engine.start();
+    engine.renderActions.onOpenOperations();
+    const screen = engine.operations;
+    screen.pick('escort');
+    screen.start();
+    assert.equal(saveManager.getData().totalRunsPlayed, 1);
+    assert.equal(h.getStartRecordingCalls(), 1);
+    h.triggerVisibilityHide();
+    const resumes = h.getResumeAudioCalls();
+    h.triggerVisibilityShow();
+    assert.equal(screen.isPaused, true);
+    assert.equal(h.getResumeAudioCalls(), resumes);
+    screen.resumeAction();
+    assert.equal(h.getResumeAudioCalls(), resumes + 1);
+    assert.equal(h.getStartRecordingCalls(), 1);
+    screen.pause();
+    screen.start();
+    assert.equal(h.getStopRecordingCalls(), 1);
+    assert.equal(h.getStartRecordingCalls(), 2);
+    assert.equal(saveManager.getData().totalRunsPlayed, 2);
+    screen.pause();
+    screen.pickAction();
+    assert.equal(h.getStopRecordingCalls(), 2);
+    screen.start();
+    screen.battle.won = true;
+    screen.update(.05, 0);
+    assert.equal(h.getStopRecordingCalls(), 3);
+  } finally {
+    engine.destroy();
+    globalThis.requestAnimationFrame = raf;
+    globalThis.cancelAnimationFrame = cancel;
+  }
+});
 
 test('首局分段引导：按木桶/增益门/尸王依次非打断展示，满 1.2 秒才持久化并复用结构体', () => {
   const { engine, saveManager } = createEngineHarness();
@@ -618,7 +683,7 @@ test('首次开局获得练习霰弹桶，重盾关双路呈现火箭筒和敌�
 
 test('新增关卡从正常入口触发编排波次，并在最后一关正确重玩', async () => {
   const { engine, saveManager } = createEngineHarness();
-  saveManager.unlockAllForDebug(30);
+  saveManager.unlockAllForDebug(35);
   for (const [id, kind] of [[16, 'supply'], [17, 'crossfire'], [19, 'armored']]) {
     saveManager.selectLevel(id);
     engine.renderActions.onStartBattle();
@@ -634,13 +699,57 @@ test('新增关卡从正常入口触发编排波次，并在最后一关正确�
       assert.equal(barrels[0].rewardWeapon, 'rocket');
     }
   }
-  for (const [id, next] of [[15, 16], [29, 30], [30, 30]]) {
+  for (const [id, next] of [[15, 16], [29, 30], [30, 31], [34, 35], [35, 35]]) {
     saveManager.selectLevel(id);
     engine.renderActions.onStartBattle();
     engine.triggerGameOver(true);
     await engine.renderActions.onRestartBattle();
     assert.equal(engine.currentLevel.id, next);
   }
+});
+
+test('港口实战：信号灯可击亮、吊机限时阻挡、末关生成护卫', () => {
+  const { engine, saveManager } = createEngineHarness();
+  saveManager.unlockAllForDebug(35);
+  function start(id) {
+    saveManager.selectLevel(id);
+    engine.renderActions.onStartBattle();
+    engine.elapsed = 9;
+    engine.spawnBarrel();
+  }
+  function find(type) {
+    return engine.barrelPool.getRawItems().find(b => b.active && b.rewardType === type);
+  }
+  function shoot(device) {
+    device.y = 360;
+    Object.assign(engine.bulletPool.acquire(), { x: device.x, y: 360, vx: 0, vy: 0, damage: 100, radius: 6, splash: 0 });
+    engine.updateBulletsAndCollisions(.001);
+    assert.equal(device.active, false);
+  }
+  start(31);
+  assert.equal(find('signal').x, engine.darkLaneX);
+  shoot(find('signal'));
+  assert.equal(engine.darkLaneX, 0);
+  start(32);
+  assert.equal(find('weapon').rewardWeapon, 'rocket');
+  assert.equal(engine.zombiePool.activeCount, 4);
+  start(33);
+  shoot(find('crane'));
+  const tank = engine.zombiePool.getRawItems().find(z => z.active);
+  tank.x = engine.crateLaneX; tank.y = 600 - tank.radius;
+  const blockedY = tank.y;
+  engine.updateZombies(.05);
+  assert.equal(tank.y, blockedY);
+  engine.elapsed += 8;
+  engine.updateZombies(.05);
+  assert.ok(tank.y > blockedY);
+  start(34);
+  const firstLane = engine.darkLaneX;
+  engine.elapsed = 25; engine.spawnBarrel();
+  assert.notEqual(firstLane, engine.darkLaneX);
+  start(35);
+  engine.spawnBoss();
+  assert.ok(engine.zombiePool.getRawItems().some(z => z.active && z.kind === 'tank' && Math.abs(z.x - engine.darkLaneX) < 83));
 });
 
 test('结算升级入口自动领取基础金币，升级后返回可继续下一关且金币不重复发放', async () => {

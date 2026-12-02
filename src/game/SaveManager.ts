@@ -1,10 +1,13 @@
 import { LEVELS, getMilestoneForLevel } from '../config/levels';
 import type { PlatformSDK } from '../sdk/PlatformSDK';
+import { cleared, recordKey, type OperationBattle } from './OperationBattle';
 import type { GuideStageKey, MilestoneDef, SaveData, SkinId, UpgradeGapInfo } from './types';
 
 const STORAGE_KEY = 'doomsday_gunner_save_v2';
 
 export const MAX_UPGRADE_LEVEL = 20;
+export const DAILY_ACTION_REWARDS = 3;
+export const ESCORT_BONUS_DURABILITY = 40;
 
 // Both balances include the player's wallet and represent alternative payouts.
 export function getVideoUpgradeHint(save: SaveData, costs: Record<'attack' | 'firerate' | 'squad', number>,
@@ -49,6 +52,9 @@ export function getTodayDateKey(): string {
 export function createDefaultSaveData(): SaveData {
   return {
     operationRecords: {},
+    pendingEscortBonuses: [],
+    operationRewardDate: '',
+    operationRewardsUsed: 0,
     coins: 0,
     bestKills: 0,
     unlockedLevel: 1,
@@ -139,11 +145,26 @@ export class SaveManager {
         unlockedLevel++;
       }
 
+      const operationRecords: Record<string, number> = {};
+      const records = obj.operationRecords;
+      if (records && typeof records === 'object' && !Array.isArray(records)) {
+        for (const [key, value] of Object.entries(records)) {
+          if (/^(hunt-[0-2]-[01]-[0-2]|escort-[0-2]-[01])$/.test(key) &&
+              typeof value === 'number' && Number.isFinite(value) && value > 0) {
+            operationRecords[key] = value;
+          }
+        }
+      }
       return {
-        operationRecords: Object.fromEntries(Object.entries(obj.operationRecords ?? {}).filter(
-          ([key, value]) => /^(hunt-[0-2]-[01]-[0-2]|escort-[0-2]-[01])$/.test(key) &&
-            typeof value === 'number' && Number.isFinite(value) && value > 0,
-        )),
+        operationRecords,
+        // Older saves already received the bonus for every recorded victory.
+        pendingEscortBonuses: Array.isArray(obj.pendingEscortBonuses)
+          ? [...new Set(obj.pendingEscortBonuses.filter((key): key is string =>
+            typeof key === 'string' && /^escort-[0-2]-[01]$/.test(key) &&
+            operationRecords[key] > 0 && operationRecords[key] < ESCORT_BONUS_DURABILITY))]
+          : [],
+        operationRewardDate: typeof obj.operationRewardDate === 'string' ? obj.operationRewardDate : '',
+        operationRewardsUsed: sanitizeInt(obj.operationRewardsUsed, 0, 0, DAILY_ACTION_REWARDS),
         coins: sanitizeInt(obj.coins, defaults.coins, 0),
         bestKills: sanitizeInt(obj.bestKills, defaults.bestKills, 0),
         unlockedLevel,
@@ -205,6 +226,45 @@ export class SaveManager {
     if (!Number.isFinite(amount) || amount <= 0) return;
     this.data.coins += Math.floor(amount);
     this.save();
+  }
+
+  public remainingActionRewards(today = getTodayDateKey()): number {
+    return DAILY_ACTION_REWARDS - (this.data.operationRewardDate === today ? this.data.operationRewardsUsed : 0);
+  }
+
+  public settleOperation(battle: OperationBattle) {
+    const { mode, target, elite, gun, won } = battle;
+    const records = this.data.operationRecords;
+    const key = recordKey(mode, target, elite, gun);
+    const previous = records[key];
+    const score = mode === 'hunt' ? Math.max(1, Math.round(battle.elapsed * 10)) : battle.cart;
+    const improved = won === true && (!previous || (mode === 'hunt' ? score < previous : score > previous));
+    const firstClear = won === true && !cleared(records, mode, target, elite);
+    const pending = this.data.pendingEscortBonuses;
+    const qualifies = mode === 'hunt' || battle.cart >= ESCORT_BONUS_DURABILITY;
+    const firstReward = won === true && qualifies && (firstClear || pending.includes(key));
+    if (mode === 'escort' && firstClear && !qualifies) pending.push(key);
+    if (firstReward && pending.includes(key)) pending.splice(pending.indexOf(key), 1);
+    const baseCoins = won ? 80 + target * 20 + (elite ? 40 : 0)
+      : Math.min(35, battle.kills * 2 + Math.floor(battle.elapsed / 5));
+    const firstCoins = firstReward ? (elite ? 300 : 200) : 0;
+    const percent = Math.round(this.getPermanentCoinMultiplier() * 100);
+    const durabilityPercent = mode === 'escort' && won ? battle.cart : 100;
+    let base = Math.floor(baseCoins * percent * durabilityPercent / 10000);
+    if (won && base === 0) base = 1;
+    const today = getTodayDateKey();
+    const remaining = this.remainingActionRewards(today);
+    const capped = !firstReward && base > 0 && remaining === 0;
+    if (capped) base = 0;
+    if (!firstReward && base > 0) {
+      this.data.operationRewardDate = today;
+      this.data.operationRewardsUsed = DAILY_ACTION_REWARDS - remaining + 1;
+    }
+    const first = Math.floor(firstCoins * percent / 100);
+    if (improved) records[key] = score;
+    this.data.coins += base + first;
+    if (improved || base + first > 0) this.save();
+    return { base, first, improved, capped };
   }
 
   public recordBestKills(kills: number): boolean {

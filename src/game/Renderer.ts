@@ -22,6 +22,7 @@ import {
   PLAYER_Y,
   ROAD_LEFT,
   ROAD_RIGHT,
+  ROAD_W,
   isBossWave,
   type AirdropCrate,
   type Barrel,
@@ -82,6 +83,8 @@ export interface RenderSnapshot {
   skin: SkinDef;
   level: LevelConfig;
   elapsed: number;
+  darkLaneX: number;
+  crateLaneX: number;
   bossSpawned: boolean;
   bossRef: Zombie | null;
   bossState: BossCombatState;
@@ -314,6 +317,18 @@ export class Renderer {
     ctx.setTransform(s, 0, 0, s, ox + s * tx, oy + s * ty);
 
     this.renderRoad(snap.roadScroll);
+    if (snap.darkLaneX) {
+      ctx.fillStyle = 'rgba(4,10,24,.82)';
+      ctx.fillRect(snap.darkLaneX - ROAD_W / 4, 0, ROAD_W / 2, 460);
+    }
+    if (snap.crateLaneX) {
+      ctx.fillStyle = '#915629';
+      ctx.fillRect(snap.crateLaneX - ROAD_W / 4, 600, ROAD_W / 2, 48);
+      ctx.fillStyle = '#ffe4a4';
+      ctx.font = `bold 22px ${FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.fillText('货箱封路', snap.crateLaneX, 632);
+    }
     this.renderBossGroundTelegraphs(snap);
     this.renderGates(snap);
     this.renderBarrels(snap);
@@ -732,6 +747,7 @@ export class Renderer {
     const zombieItems = snap.zombies.getRawItems();
     for (let i = 0; i < zombieItems.length; i++) {
       const z = zombieItems[i];
+      if (snap.darkLaneX && !z.isBoss && z.y < 460 && Math.abs(z.x - snap.darkLaneX) < ROAD_W / 4) continue;
       if (z.active && z.y >= -140 && z.y <= LOGICAL_HEIGHT + 140) {
         list.push(z);
       }
@@ -1830,7 +1846,7 @@ export class Renderer {
     const titleFontSize = isCapsule ? 50 : 60;
     const titleY = isCapsule ? top + 142 : 174;
     const levelY = titleY + (isCapsule ? 48 : 46);
-    const chapter = CAMPAIGN_CHAPTERS[Math.floor((snap.level.id - 1) / 5)];
+    const chapter = CAMPAIGN_CHAPTERS[Math.floor((snap.level.id - 1) / 5)] ?? CAMPAIGN_CHAPTERS[0];
     const levelBottom = levelY + 78;
     const bossAvailH = Math.max(0, 472 + offsetY - levelBottom);
     const bossSize = bossAvailH >= 48 ? Math.min(196, Math.round(bossAvailH - 12)) : 0;
@@ -1928,7 +1944,7 @@ export class Renderer {
     }
 
     // 纪录、称号与涂装条
-    const titlePrefix = snap.save.claimedMilestones.includes(30)
+    const titlePrefix = snap.save.claimedMilestones.includes(35) ? '【港口守护者】 ' : snap.save.claimedMilestones.includes(30)
       ? '【守望黎明】 '
       : snap.hasFinalHonorBadge
       ? '【末日传奇】 '
@@ -2408,7 +2424,7 @@ export class Renderer {
       snap.mode === 'endless'
         ? '无尽挑战结算'
         : snap.isVictory
-          ? snap.level.id === 30 ? '黎明灯塔已点亮' : '防线突围成功'
+          ? snap.level.id === 35 ? '最后一班船已离港' : snap.level.id === 30 ? '黎明灯塔已点亮' : '防线突围成功'
           : '突围行动失败';
     const resultBorder =
       snap.mode === 'endless' ? '#a855f7' : snap.isVictory ? '#22c55e' : '#ef4444';
@@ -2523,7 +2539,8 @@ export class Renderer {
     else if (snap.isVictory) nextAction = snap.level.id < LEVELS.length ? '挑战下一关' : '重玩本关';
     let nextPreview: string | undefined;
     if (snap.mode === 'campaign' && snap.isVictory) {
-      if (snap.level.id === 5) nextPreview = '下一站 · 钢铁堡垒：重盾集结，留意火箭筒桶';
+      if (snap.level.id === 5) nextPreview = '下一站 · 钢铁堡垒：重盾集结，留意火箭筒补给';
+      if (snap.level.id === 30) nextPreview = '下一站 · 断电码头：灯塔照出了撤离港';
       if (snap.level.id === 15) nextPreview = '新战区 · 沿海撤离线：从海堤公路出发';
     }
     drawButton(
@@ -2838,7 +2855,7 @@ export class Renderer {
     ctx.restore();
   }
 
-  private renderToast(toast: ToastMessage, y: number): void {
+  public renderToast(toast: ToastMessage, y: number): void {
     const ctx = this.ctx;
     ctx.save();
     ctx.font = 'bold 20px "PingFang SC", "Microsoft YaHei", sans-serif';

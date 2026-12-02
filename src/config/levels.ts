@@ -10,7 +10,7 @@ export interface LevelThemeMeta {
 }
 
 export const CAMPAIGN_CHAPTERS = [
-  '街区突围', '钢铁封锁', '核心区决战', '沿海撤离线', '地下矿区', '灯塔防线',
+  '街区突围', '钢铁封锁', '核心区决战', '沿海撤离线', '地下矿区', '灯塔防线', '港口接应',
 ] as const;
 
 const THEME_META_MAP: Record<LevelTheme, LevelThemeMeta> = {
@@ -101,6 +101,10 @@ export const CAMPAIGN_MILESTONES: readonly MilestoneDef[] = [
     descText: '夺回黎明灯塔，解锁守望黎明徽章并领取 2500 金币',
     rewardCoins: 2500,
     badgeText: '守望黎明徽章',
+  },
+  {
+    clearLevel: 35, titleText: '3000金币与港口守护者徽章',
+    descText: '护送最后一班船离港，领取 3000 金币', rewardCoins: 3000, badgeText: '港口守护者徽章',
   },
 ];
 
@@ -630,6 +634,36 @@ export const LEVELS: LevelConfig[] = [
     runnerRate: 0.45,
     tankRate: 0.41,
     clearCoins: 1100,
+  },
+  {
+    id: 31, name: '断电码头', subtitle: '射亮信号灯，提前看见暗处的追兵', theme: 'normal',
+    encounters: ['blackout', 'supply', 'blackout'], duration: 55, hpMult: 15.4, bossHp: 49000,
+    bossName: '码头巡游者', bossFireballMin: 3, bossFireballMax: 4, bossPatrolSpeed: 212,
+    runnerRate: 0.32, tankRate: 0.24, clearCoins: 1120,
+  },
+  {
+    id: 32, name: '双栈桥', subtitle: '先拦疾跑怪，还是先抢对侧的火箭筒？', theme: 'speed',
+    encounter: 'fork', duration: 58, hpMult: 15.7, bossHp: 50000,
+    bossName: '栈桥追猎者', bossFireballMin: 4, bossFireballMax: 5, bossPatrolSpeed: 220,
+    runnerRate: 0.58, tankRate: 0.20, clearCoins: 1140,
+  },
+  {
+    id: 33, name: '吊机平台', subtitle: '击破一次性开关，让货箱拦住同侧尸群', theme: 'shield',
+    encounters: ['crane', 'armored', 'crossfire'], duration: 60, hpMult: 16, bossHp: 51200,
+    bossName: '装卸场暴君', bossFireballMin: 4, bossFireballMax: 5, bossPatrolSpeed: 220,
+    runnerRate: 0.26, tankRate: 0.50, clearCoins: 1160,
+  },
+  {
+    id: 34, name: '装船倒计时', subtitle: '两侧交替断电，及时照亮来敌方向', theme: 'normal',
+    encounter: 'blackout', duration: 62, hpMult: 16.3, bossHp: 52500,
+    bossName: '黑潮领主', bossFireballMin: 4, bossFireballMax: 5, bossPatrolSpeed: 224,
+    runnerRate: 0.54, tankRate: 0.30, clearCoins: 1180,
+  },
+  {
+    id: 35, name: '最后一班船', subtitle: '留好吊机开关，点灯拦截尸王护卫', theme: 'normal',
+    encounters: ['blackout', 'crane', 'fork'], duration: 65, hpMult: 16.6, bossHp: 54000,
+    bossName: '港口封锁者', bossFireballMin: 5, bossFireballMax: 5, bossPatrolSpeed: 226,
+    runnerRate: 0.46, tankRate: 0.40, clearCoins: 1200,
   },
 ];
 

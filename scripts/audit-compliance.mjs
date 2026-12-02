@@ -99,6 +99,8 @@ const filesToCheck = [
   'src/game/AssetLoader.ts',
   'src/game/Renderer.ts',
   'src/game/GameEngine.ts',
+  'src/game/OperationBattle.ts',
+  'src/game/OperationScreen.ts',
   'src/game/CanvasUI.ts',
   'src/sdk/AdManager.ts',
   'src/sdk/PlatformSDK.ts',
@@ -113,7 +115,13 @@ const UI_TEXT_CALLS = new Set([
   'onToast',
   'spawnFloatText',
   'requestRewardedAction',
+  'label',
+  'btn',
+  'notice',
+  'damage',
 ]);
+
+const ACTION_TEXT_TABLES = new Set(['HUNTS', 'ROUTES', 'GUNS', 'unitLabel', 'BRIEFS', 'MODE_NAMES', 'MODE_DETAILS', 'MODE_LOCKS']);
 
 const UI_TEXT_PROPS = new Set([
   'name',
@@ -144,6 +152,9 @@ function extractStaticText(node) {
   if (ts.isConditionalExpression(node)) {
     return `${extractStaticText(node.whenTrue)} ${extractStaticText(node.whenFalse)}`;
   }
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    return extractStaticText(node.left) + extractStaticText(node.right);
+  }
   return '';
 }
 
@@ -161,6 +172,18 @@ for (const relPath of filesToCheck) {
   const sf = ts.createSourceFile(fullPath, sourceText, ts.ScriptTarget.ES2020, true);
 
   function visit(node) {
+    if (ts.isVariableDeclaration(node) && node.initializer && ACTION_TEXT_TABLES.has(node.name.getText(sf))) {
+      function checkLabels(value) {
+        if (ts.isArrayLiteralExpression(value)) value.elements.forEach(checkLabels);
+        else if (ts.isObjectLiteralExpression(value)) {
+          for (const entry of value.properties) if (ts.isPropertyAssignment(entry)) checkLabels(entry.initializer);
+        } else {
+          const line = sf.getLineAndCharacterOfPosition(value.getStart()).line + 1;
+          checkTextValue(relPath, line, extractStaticText(value));
+        }
+      }
+      checkLabels(node.initializer);
+    }
     if (ts.isCallExpression(node)) {
       let calleeName = '';
       if (ts.isIdentifier(node.expression)) calleeName = node.expression.text;
@@ -169,6 +192,8 @@ for (const relPath of filesToCheck) {
       if (UI_TEXT_CALLS.has(calleeName)) {
         let argIndex = 0;
         if (calleeName === 'drawButton') argIndex = 7;
+        else if (calleeName === 'btn') argIndex = 3;
+        else if (calleeName === 'damage') argIndex = 1;
         else if (calleeName === 'drawPanelCard') argIndex = 5;
         else if (calleeName === 'spawnFloatText') argIndex = 2;
         else if (calleeName === 'requestRewardedAction') argIndex = 1;

@@ -41,10 +41,10 @@ test('levels 无尽 Boss 血量按层级平滑递增', () => {
   assert.ok(getEndlessBossHp(10) < 35000, '高层无尽 Boss 血量应保持可攻克区间');
 });
 
-test('主线 30 关连续编号、时长 45~65 秒且难度逐关递增', () => {
+test('主线 35 关连续编号、时长 45~65 秒且血量逐关递增', () => {
   const { LEVELS } = loadTs('src/config/levels.ts');
-  assert.equal(LEVELS.length, 30);
-  assert.equal(new Set(LEVELS.map(level => level.name)).size, 30);
+  assert.equal(LEVELS.length, 35);
+  assert.equal(new Set(LEVELS.map(level => level.name)).size, 35);
 
   let prevHpMult = 0;
   let prevBossHp = 0;
@@ -92,7 +92,7 @@ test('levels 主线里程碑定义与下一里程碑推算正确', () => {
   const { CAMPAIGN_MILESTONES, getMilestoneForLevel, getNextMilestone } = loadTs('src/config/levels.ts');
   assert.deepEqual(
     CAMPAIGN_MILESTONES.map((m) => m.clearLevel),
-    [1, 5, 10, 15, 20, 25, 30],
+    [1, 5, 10, 15, 20, 25, 30, 35],
   );
   assert.equal(getMilestoneForLevel(5).rewardCoins, 500);
   assert.equal(getMilestoneForLevel(10).rewardCoins, 1000);
@@ -102,7 +102,8 @@ test('levels 主线里程碑定义与下一里程碑推算正确', () => {
   assert.equal(getNextMilestone(15, [1, 5, 10]).clearLevel, 15);
   assert.equal(getNextMilestone(16, [1, 5, 10, 15]).clearLevel, 20);
   assert.equal(getNextMilestone(30, [1, 5, 10, 15, 20, 25]).clearLevel, 30);
-  assert.equal(getNextMilestone(30, [1, 5, 10, 15, 20, 25, 30]), null);
+  assert.equal(getNextMilestone(30, [1, 5, 10, 15, 20, 25, 30]).clearLevel, 35);
+  assert.equal(getNextMilestone(35, [1, 5, 10, 15, 20, 25, 30, 35]), null);
 });
 
 test('levels 异常/非有限数值入参兜底返回合法关卡与波次配置', () => {

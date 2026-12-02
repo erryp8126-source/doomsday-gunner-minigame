@@ -212,6 +212,7 @@ export class GameEngine {
   private state: GameState = 'MENU';
   private mode: GameMode = 'campaign';
   private pausedByAd = false;
+  private hidden = false;
   private stateBeforePause: GameState = 'PLAYING';
   private sessionEpoch = 0;
   private navTransitionBusy = false;
@@ -283,6 +284,9 @@ export class GameEngine {
   private zombieTimer = 0.55;
   private barrelTimer = 1.5;
   private encounterIndex = 0;
+  private darkLaneX = 0;
+  private crateLaneX = 0;
+  private crateUntil = 0;
   private gateTimer = 6.5;
   private bossSpawned = false;
   private bossRef: Zombie | null = null;
@@ -526,7 +530,17 @@ export class GameEngine {
     this.operations = new OperationScreen(ctx, this.assetLoader, this.saveManager,
       () => this.setState('MENU'), () => this.renderActions.onStartEndless(),
       () => this.requestRewardedAction('result_double', '额外行动金币'),
-      (sound) => this.sdk.playSound(sound));
+      (sound) => this.sdk.playSound(sound), {
+        start: () => {
+          this.saveManager.incrementRunCount();
+          this.sdk.startBattleRecording();
+        },
+        stop: () => this.sdk.stopBattleRecording(),
+        setPaused: paused => {
+          if (paused) this.sdk.suspendAudio();
+          else this.resumeAudioIfAllowed();
+        },
+      });
     this.syncCanvasResolution();
 
     const initSave = this.saveManager.getData();
@@ -564,6 +578,7 @@ export class GameEngine {
       skin: getSkinDef(initSave.equippedSkin),
       level: initLevel,
       elapsed: this.elapsed,
+      darkLaneX: 0, crateLaneX: 0,
       bossSpawned: this.bossSpawned,
       bossRef: this.bossRef,
       bossState: this.bossState,
@@ -879,11 +894,8 @@ export class GameEngine {
       this.sdk.bindInput({
         onTap: (lx, ly) => {
           if (this.pausedByAd) return;
-          if (this.state === 'OPERATIONS') {
-            this.operations.tap(lx, ly);
-            return;
-          }
-          const hit = this.renderer.hitBoxes.handleTap(lx, ly);
+          const hit = this.state === 'OPERATIONS' ? this.operations.tap(lx, ly)
+            : this.renderer.hitBoxes.handleTap(lx, ly);
           if (hit) {
             this.sdk.playSound('click');
           }
@@ -913,17 +925,16 @@ export class GameEngine {
     this.unbindFns.push(
       this.sdk.onVisibilityChange(
         () => {
-          if (this.state === 'OPERATIONS') this.operations.pause();
+          this.hidden = true;
           if (this.state === 'PLAYING') {
             this.pauseBattle();
-          } else {
+          } else if (this.state !== 'OPERATIONS' || !this.operations.pause()) {
             this.sdk.suspendAudio();
           }
         },
         () => {
-          if (this.state !== 'PAUSED' && !this.pausedByAd) {
-            this.sdk.resumeAudio();
-          }
+          this.hidden = false;
+          this.resumeAudioIfAllowed();
         },
       ),
     );
@@ -935,7 +946,8 @@ export class GameEngine {
     const tick = (now: number) => {
       const workStart = performance.now();
       const rawDtMs = Math.max(0.1, now - this.lastTimestamp);
-      const dt = Math.min(0.05, Math.max(0.001, rawDtMs / 1000));
+      const frameLimit = this.state === 'OPERATIONS' ? 0.25 : 0.05;
+      const dt = Math.min(frameLimit, Math.max(0.001, rawDtMs / 1000));
       this.lastTimestamp = now;
 
       this.update(dt);
@@ -972,6 +984,7 @@ export class GameEngine {
   }
 
   public destroy(): void {
+    if (this.state === 'OPERATIONS') this.operations.open();
     if (this.rafId) cancelAnimationFrame(this.rafId);
     for (const fn of this.unbindFns) fn();
     this.unbindFns = [];
@@ -982,7 +995,7 @@ export class GameEngine {
     if (paused) {
       this.sdk.suspendAudio();
     } else {
-      this.sdk.resumeAudio();
+      this.resumeAudioIfAllowed();
       this.lastTimestamp = performance.now();
       this.perfWindowStartMs = this.lastTimestamp;
       this.perfFrameCount = 0;
@@ -1041,8 +1054,8 @@ export class GameEngine {
   }
 
   public syncSaveAfterReset(): void {
-    this.operations.open();
-    this.sdk.stopBattleRecording();
+    if (this.state === 'OPERATIONS') this.operations.open();
+    else this.sdk.stopBattleRecording();
     const data = this.saveManager.getData();
     this.currentLevel = getLevelConfig(data.selectedLevel);
     this.sdk.setMuted(data.muted);
@@ -1052,9 +1065,15 @@ export class GameEngine {
   }
 
   private setState(next: GameState): void {
+    if (this.state === 'OPERATIONS' && next !== 'OPERATIONS') this.toast = null;
     this.sessionEpoch += 1;
     this.state = next;
     this.adHooks.onStateChanged?.(next);
+  }
+
+  private resumeAudioIfAllowed(): void {
+    if (!this.hidden && !this.pausedByAd && this.state !== 'PAUSED' &&
+        !(this.state === 'OPERATIONS' && this.operations.isPaused)) this.sdk.resumeAudio();
   }
 
   private syncCanvasResolution(): void {
@@ -1137,6 +1156,7 @@ export class GameEngine {
   }
 
   private startGame(mode: GameMode, withSuperStart: boolean, preserveStuckAssist = false): void {
+    if (this.state === 'OPERATIONS') this.operations.open();
     this.mode = mode;
     this.endlessWave = 1;
     this.totalSurviveSec = 0;
@@ -1200,7 +1220,9 @@ export class GameEngine {
 
     this.elapsed = 0;
     this.zombieTimer = 0.55;
+    if (mode === 'campaign' && this.currentLevel.id === 31) this.zombieTimer = 8;
     this.encounterIndex = 0;
+    this.darkLaneX = this.crateLaneX = this.crateUntil = 0;
     this.barrelTimer = this.currentLevel.theme === 'gold' ? 0.8 : 1.5;
     this.gateTimer = this.currentLevel.theme === 'gold' ? 3.5 : 6.5;
     this.bossSpawned = false;
@@ -1318,15 +1340,15 @@ export class GameEngine {
   }
 
   private update(dt: number): void {
+    if (this.toast) {
+      this.toast.timer -= dt;
+      if (this.toast.timer <= 0) this.toast = null;
+    }
     if (this.state === 'OPERATIONS') {
       if (!this.pausedByAd) this.operations.update(dt, this.keyAxis);
       return;
     }
     this.clock += dt;
-    if (this.toast) {
-      this.toast.timer -= dt;
-      if (this.toast.timer <= 0) this.toast = null;
-    }
     if (this.damageVignette > 0) {
       this.damageVignette = Math.max(0, this.damageVignette - dt * 1.5);
     }
@@ -1712,6 +1734,11 @@ export class GameEngine {
     z.rageStage = 0;
     z.rageTimer = 0;
     this.bossRef = z;
+    if (this.mode === 'campaign' && lv.id === 35) {
+      this.darkLaneX = BARREL_LANE_XS[2];
+      this.spawnSingleBarrel(this.darkLaneX, -75, 0, false, 'signal');
+      this.spawnZombieWave(this.darkLaneX, 3, -80, 'tank');
+    }
 
     const bs = this.bossState;
     bs.alertPending = false;
@@ -1982,7 +2009,8 @@ export class GameEngine {
     }
   }
 
-  private spawnSingleBarrel(laneX: number, y: number, forcedIdx?: number, practice = false): number {
+  private spawnSingleBarrel(laneX: number, y: number, forcedIdx?: number, practice = false,
+    device?: 'signal' | 'crane'): number {
     const b = this.barrelPool.acquire();
     const lv = this.currentLevel;
     const prog = Math.min(1, this.elapsed / lv.duration);
@@ -2005,15 +2033,15 @@ export class GameEngine {
     b.x = laneX;
     b.y = y;
     b.startsPracticeWave = practice;
-    b.hp = practice ? 4 : hp;
+    b.hp = device ? 18 : practice ? 4 : hp;
     b.maxHp = b.hp;
     b.speed = 148 + prog * 24;
     b.radius = 52;
-    b.rewardType = pick.type;
+    b.rewardType = device ?? pick.type;
     b.rewardWeapon = pick.weapon;
     b.rewardVal = pick.val;
-    b.rewardLabel = pick.label;
-    b.iconKey = pick.iconKey;
+    b.rewardLabel = device === 'signal' ? '信号灯' : device === 'crane' ? '吊机开关' : pick.label;
+    b.iconKey = device ? '' : pick.iconKey;
     b.hitScale = 1;
     b.hitFlash = 0;
     b.highlightGuide = this.triggerGuideBanner('barrel');
@@ -2025,25 +2053,37 @@ export class GameEngine {
     if (this.mode === 'campaign' && this.encounterIndex === 0) {
       if (level.id === 1 && this.saveManager.getData().totalRunsPlayed === 1) {
         this.encounterIndex++;
-        this.spawnSingleBarrel(BARREL_LANE_XS[1], 70, 0, true);
+        this.spawnSingleBarrel(BARREL_LANE_XS[1], -75, 0, true);
         return;
       }
       if (level.id === 6) {
         this.encounterIndex++;
-        this.spawnZombieWave(BARREL_LANE_XS[0], 3, 65, 'tank');
-        this.spawnSingleBarrel(BARREL_LANE_XS[2], 35, 2);
+        this.spawnZombieWave(BARREL_LANE_XS[0], 3, -60, 'tank');
+        this.spawnSingleBarrel(BARREL_LANE_XS[2], -75, 2);
         return;
       }
     }
     const encounter = level.encounters?.[this.encounterIndex] ?? level.encounter;
     if (encounter && !this.bossSpawned && !this.bossState.alertPending &&
-        this.encounterIndex < 3 && this.elapsed >= 8 + this.encounterIndex * 16) {
+        this.encounterIndex < 3 && this.elapsed >= (level.id === 31 ? 1 : 8) + this.encounterIndex * 16) {
       const fromLeft = this.encounterIndex % 2 === 0;
       const lane = BARREL_LANE_XS[fromLeft ? 0 : 2];
       const opposite = BARREL_LANE_XS[fromLeft ? 2 : 0];
       this.encounterIndex++;
-      if (encounter === 'armored') {
-        this.spawnZombieWave(lane, 3, level.id === 25 ? 60 : -60, 'tank');
+      if (encounter === 'blackout') {
+        this.darkLaneX = lane;
+        this.spawnSingleBarrel(lane, -75, 0, false, 'signal');
+        this.spawnZombieWave(lane, 3, -170);
+        this.showToast('航道断电，击亮信号灯', '#fde047');
+      } else if (encounter === 'crane') {
+        this.spawnSingleBarrel(lane, -75, 0, false, 'crane');
+        this.spawnZombieWave(lane, 3, -170, 'tank');
+        this.showToast('吊机就位 · 击破开关封路八秒', '#fde047');
+      } else if (encounter === 'fork') {
+        for (let i = 0; i < 4; i++) this.spawnFlankRunner(lane, -65 - i * 56);
+        this.spawnSingleBarrel(opposite, -75, 2);
+      } else if (encounter === 'armored') {
+        this.spawnZombieWave(lane, 3, -60, 'tank');
         this.spawnSingleBarrel(opposite, -75, 2);
       } else if (encounter === 'supply') {
         this.spawnSingleBarrel(lane, -75, this.encounterIndex - 1);
@@ -2338,10 +2378,17 @@ export class GameEngine {
             this.addShake(7, 0.16);
             this.spawnParticles(br.x, br.y, '#d99b52', 18, 270, 9);
             this.spawnParticles(br.x, br.y, '#ffe066', 10, 210, 6);
-            if (br.rewardType === 'weapon') {
+            if (br.rewardType === 'signal') {
+              if (this.darkLaneX === br.x) this.darkLaneX = 0;
+              this.spawnFloatText(br.x, br.y, '航道已照亮', '#fde047', 28);
+            } else if (br.rewardType === 'crane') {
+              this.crateLaneX = br.x;
+              this.crateUntil = this.elapsed + 8;
+              this.spawnFloatText(br.x, 590, '货箱落地', '#fbbf24', 28);
+            } else if (br.rewardType === 'weapon') {
               this.weaponId = br.rewardWeapon;
               if (br.startsPracticeWave) {
-                for (const x of BARREL_LANE_XS) this.spawnZombieWave(x, 1, 60);
+                for (const x of BARREL_LANE_XS) this.spawnZombieWave(x, 1, -60);
               }
               this.triggerWeaponBanner(br.rewardWeapon);
               this.spawnFloatText(br.x, br.y - 25, `装备 ${br.rewardLabel}`, '#38bdf8', 34);
@@ -2437,6 +2484,7 @@ export class GameEngine {
       if (!br.active) continue;
 
       br.y += br.speed * dt;
+        if (br.rewardType === 'crane') br.y = Math.min(br.y, 380);
       br.hitScale += (1 - br.hitScale) * lerpScale;
       if (br.hitFlash > 0) br.hitFlash -= dt;
 
@@ -2545,7 +2593,10 @@ export class GameEngine {
         }
       } else {
         z.phase += dt * (z.kind === 'runner' ? 14.5 : 7.5);
+        const blocked = this.elapsed < this.crateUntil && Math.abs(z.x - this.crateLaneX) < ROAD_W / 4
+          && z.y <= 600 - z.radius;
         z.y += z.speed * dt;
+        if (blocked) z.y = Math.min(z.y, 600 - z.radius);
         if (z.hitFlash > 0) z.hitFlash -= dt;
 
         if (z.kind === 'runner' && z.y > 420) {
@@ -2826,7 +2877,9 @@ export class GameEngine {
     if (this.state === 'OPERATIONS') {
       this.ctx.save();
       this.ctx.setTransform(this.canvasScale, 0, 0, this.canvasScale, this.canvasOffsetX, this.canvasOffsetY);
-      this.operations.draw(this.sdk.getLogicalSafeInsets().top);
+      const insets = this.sdk.getLogicalSafeInsets();
+      this.operations.draw(insets.top, insets.bottom);
+      if (this.toast) this.renderer.renderToast(this.toast, this.operations.resultToastY);
       this.ctx.restore();
       this.paintLetterbox();
       return;
@@ -2878,6 +2931,8 @@ export class GameEngine {
     snap.skin = getSkinDef(save.equippedSkin);
     snap.level = this.currentLevel;
     snap.elapsed = this.elapsed;
+    snap.darkLaneX = this.state === 'MENU' ? 0 : this.darkLaneX;
+    snap.crateLaneX = this.elapsed < this.crateUntil && this.state !== 'MENU' ? this.crateLaneX : 0;
     snap.bossSpawned = this.bossSpawned;
     snap.bossRef = this.bossRef;
     snap.effectivePlatform = this.sdk.getEffectiveAdPlatform();
