@@ -752,6 +752,48 @@ test('港口实战：信号灯可击亮、吊机限时阻挡、末关生成护�
   assert.ok(engine.zombiePool.getRawItems().some(z => z.active && z.kind === 'tank' && Math.abs(z.x - engine.darkLaneX) < 83));
 });
 
+test('港口漏灯与撞灯恢复照明，结算和菜单子页清除封路状态', () => {
+  const { engine, saveManager, typesMod, getCapturedSnap } = createEngineHarness();
+  saveManager.unlockAllForDebug(35);
+  saveManager.selectLevel(35);
+  engine.renderActions.onStartBattle();
+  engine.spawnBoss();
+  const old = engine.signalBarrel;
+  engine.spawnSingleBarrel(old.x, -75, 0, false, 'signal');
+  const current = engine.signalBarrel;
+  old.y = typesMod.LOGICAL_HEIGHT + 100;
+  engine.updateBarrels(0);
+  assert.equal(engine.darkLaneX, current.x);
+  current.y = typesMod.LOGICAL_HEIGHT + 100;
+  engine.updateBarrels(0);
+  assert.equal(engine.darkLaneX, 0);
+  engine.spawnSingleBarrel(engine.squadX, typesMod.PLAYER_Y, 0, false, 'signal');
+  engine.updateBarrels(0);
+  assert.equal(engine.darkLaneX, 0);
+  engine.spawnSingleBarrel(270, -75, 0, false, 'signal');
+  engine.crateLaneX = 270; engine.crateUntil = engine.elapsed + 4.1;
+  engine.render();
+  assert.equal(getCapturedSnap().crateSeconds, 5);
+  engine.triggerGameOver(true);
+  for (const page of ['RESULT', 'MENU', 'ARMORY', 'AGE_MODAL']) {
+    engine.setState(page); engine.render();
+    assert.equal(getCapturedSnap().darkLaneX, 0);
+    assert.equal(getCapturedSnap().crateLaneX, 0);
+    assert.equal(getCapturedSnap().crateSeconds, 0);
+  }
+});
+
+test('暂停行动后销毁引擎会停止录屏并保持静音', () => {
+  const h = createEngineHarness(sm => { sm.getData().unlockedLevel = 12; });
+  const { engine } = h;
+  engine.renderActions.onOpenOperations();
+  engine.operations.pick('hunt'); engine.operations.start(); engine.operations.pause();
+  const resumes = h.getResumeAudioCalls(), stops = h.getStopRecordingCalls();
+  engine.destroy();
+  assert.equal(h.getStopRecordingCalls(), stops + 1);
+  assert.equal(h.getResumeAudioCalls(), resumes);
+});
+
 test('结算升级入口自动领取基础金币，升级后返回可继续下一关且金币不重复发放', async () => {
   const { engine, saveManager } = createEngineHarness();
   engine.startGame('campaign', false);

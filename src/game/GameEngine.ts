@@ -284,7 +284,8 @@ export class GameEngine {
   private zombieTimer = 0.55;
   private barrelTimer = 1.5;
   private encounterIndex = 0;
-  private darkLaneX = 0;
+  private signalBarrel: Barrel | null = null;
+  private get darkLaneX(): number { return this.signalBarrel?.active ? this.signalBarrel.x : 0; }
   private crateLaneX = 0;
   private crateUntil = 0;
   private gateTimer = 6.5;
@@ -578,7 +579,7 @@ export class GameEngine {
       skin: getSkinDef(initSave.equippedSkin),
       level: initLevel,
       elapsed: this.elapsed,
-      darkLaneX: 0, crateLaneX: 0,
+      darkLaneX: 0, crateLaneX: 0, crateSeconds: 0,
       bossSpawned: this.bossSpawned,
       bossRef: this.bossRef,
       bossState: this.bossState,
@@ -984,6 +985,7 @@ export class GameEngine {
   }
 
   public destroy(): void {
+    this.hidden = true;
     if (this.state === 'OPERATIONS') this.operations.open();
     if (this.rafId) cancelAnimationFrame(this.rafId);
     for (const fn of this.unbindFns) fn();
@@ -1065,6 +1067,10 @@ export class GameEngine {
   }
 
   private setState(next: GameState): void {
+    if (next === 'MENU' || next === 'RESULT') {
+      this.signalBarrel = null;
+      this.crateLaneX = this.crateUntil = 0;
+    }
     if (this.state === 'OPERATIONS' && next !== 'OPERATIONS') this.toast = null;
     this.sessionEpoch += 1;
     this.state = next;
@@ -1222,7 +1228,8 @@ export class GameEngine {
     this.zombieTimer = 0.55;
     if (mode === 'campaign' && this.currentLevel.id === 31) this.zombieTimer = 8;
     this.encounterIndex = 0;
-    this.darkLaneX = this.crateLaneX = this.crateUntil = 0;
+    this.signalBarrel = null;
+    this.crateLaneX = this.crateUntil = 0;
     this.barrelTimer = this.currentLevel.theme === 'gold' ? 0.8 : 1.5;
     this.gateTimer = this.currentLevel.theme === 'gold' ? 3.5 : 6.5;
     this.bossSpawned = false;
@@ -1735,9 +1742,8 @@ export class GameEngine {
     z.rageTimer = 0;
     this.bossRef = z;
     if (this.mode === 'campaign' && lv.id === 35) {
-      this.darkLaneX = BARREL_LANE_XS[2];
-      this.spawnSingleBarrel(this.darkLaneX, -75, 0, false, 'signal');
-      this.spawnZombieWave(this.darkLaneX, 3, -80, 'tank');
+      this.spawnSingleBarrel(BARREL_LANE_XS[2], -75, 0, false, 'signal');
+      this.spawnZombieWave(BARREL_LANE_XS[2], 3, -80, 'tank');
     }
 
     const bs = this.bossState;
@@ -2012,6 +2018,8 @@ export class GameEngine {
   private spawnSingleBarrel(laneX: number, y: number, forcedIdx?: number, practice = false,
     device?: 'signal' | 'crane'): number {
     const b = this.barrelPool.acquire();
+    if (device === 'signal') this.signalBarrel = b;
+    else if (b === this.signalBarrel) this.signalBarrel = null;
     const lv = this.currentLevel;
     const prog = Math.min(1, this.elapsed / lv.duration);
 
@@ -2071,7 +2079,6 @@ export class GameEngine {
       const opposite = BARREL_LANE_XS[fromLeft ? 2 : 0];
       this.encounterIndex++;
       if (encounter === 'blackout') {
-        this.darkLaneX = lane;
         this.spawnSingleBarrel(lane, -75, 0, false, 'signal');
         this.spawnZombieWave(lane, 3, -170);
         this.showToast('航道断电，击亮信号灯', '#fde047');
@@ -2379,8 +2386,7 @@ export class GameEngine {
             this.spawnParticles(br.x, br.y, '#d99b52', 18, 270, 9);
             this.spawnParticles(br.x, br.y, '#ffe066', 10, 210, 6);
             if (br.rewardType === 'signal') {
-              if (this.darkLaneX === br.x) this.darkLaneX = 0;
-              this.spawnFloatText(br.x, br.y, '航道已照亮', '#fde047', 28);
+              if (this.signalBarrel === br) this.spawnFloatText(br.x, br.y, '航道已照亮', '#fde047', 28);
             } else if (br.rewardType === 'crane') {
               this.crateLaneX = br.x;
               this.crateUntil = this.elapsed + 8;
@@ -2484,7 +2490,7 @@ export class GameEngine {
       if (!br.active) continue;
 
       br.y += br.speed * dt;
-        if (br.rewardType === 'crane') br.y = Math.min(br.y, 380);
+      if (br.rewardType === 'crane') br.y = Math.min(br.y, 380);
       br.hitScale += (1 - br.hitScale) * lerpScale;
       if (br.hitFlash > 0) br.hitFlash -= dt;
 
@@ -2931,8 +2937,9 @@ export class GameEngine {
     snap.skin = getSkinDef(save.equippedSkin);
     snap.level = this.currentLevel;
     snap.elapsed = this.elapsed;
-    snap.darkLaneX = this.state === 'MENU' ? 0 : this.darkLaneX;
-    snap.crateLaneX = this.elapsed < this.crateUntil && this.state !== 'MENU' ? this.crateLaneX : 0;
+    snap.darkLaneX = this.darkLaneX;
+    snap.crateSeconds = Math.max(0, Math.ceil(this.crateUntil - this.elapsed));
+    snap.crateLaneX = snap.crateSeconds > 0 ? this.crateLaneX : 0;
     snap.bossSpawned = this.bossSpawned;
     snap.bossRef = this.bossRef;
     snap.effectivePlatform = this.sdk.getEffectiveAdPlatform();

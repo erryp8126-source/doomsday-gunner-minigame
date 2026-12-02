@@ -85,6 +85,7 @@ export interface RenderSnapshot {
   elapsed: number;
   darkLaneX: number;
   crateLaneX: number;
+  crateSeconds: number;
   bossSpawned: boolean;
   bossRef: Zombie | null;
   bossState: BossCombatState;
@@ -327,7 +328,7 @@ export class Renderer {
       ctx.fillStyle = '#ffe4a4';
       ctx.font = `bold 22px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
-      ctx.fillText('货箱封路', snap.crateLaneX, 632);
+      ctx.fillText(`货箱封路 ${snap.crateSeconds} 秒`, snap.crateLaneX, 632);
     }
     this.renderBossGroundTelegraphs(snap);
     this.renderGates(snap);
